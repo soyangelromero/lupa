@@ -59,6 +59,8 @@ export interface IndexStats {
   total_bytes: number;
 }
 
+export type AppLanguage = "en" | "es";
+
 export interface AppConfig {
   watch_dirs: string[];
   excluded_dirs: string[];
@@ -67,6 +69,7 @@ export interface AppConfig {
   max_ocr_file_bytes: number;
   shortcut: string;
   ocr_concurrency: number;
+  language: AppLanguage;
 }
 
 export interface ScanReport {

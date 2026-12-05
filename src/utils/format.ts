@@ -1,3 +1,5 @@
+import type { AppLanguage } from "../types/search";
+
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -13,34 +15,54 @@ export function formatBytes(bytes: number): string {
   return `${gb.toFixed(1)} GB`;
 }
 
-export function formatRelativeTime(mtimeSecs: number): string {
+export function formatNumber(value: number, lang: AppLanguage = "en"): string {
+  return value.toLocaleString(lang === "es" ? "es-ES" : "en-US");
+}
+
+export function formatRelativeTime(
+  mtimeSecs: number,
+  lang: AppLanguage = "en",
+): string {
   if (!Number.isFinite(mtimeSecs) || mtimeSecs <= 0) return "";
 
+  const locale = lang === "es" ? "es-ES" : "en-US";
   const nowSecs = Math.floor(Date.now() / 1000);
   const diffSecs = nowSecs - mtimeSecs;
 
   if (diffSecs < 0) {
-    if (diffSecs > -60) return "hace unos segundos";
-    return new Date(mtimeSecs * 1000).toLocaleDateString("es-ES", {
+    if (diffSecs > -60) {
+      return lang === "es" ? "hace unos segundos" : "just now";
+    }
+    return new Date(mtimeSecs * 1000).toLocaleDateString(locale, {
       day: "numeric",
       month: "short",
       year: "numeric",
     });
   }
 
-  if (diffSecs < 60) return "hace unos segundos";
+  if (diffSecs < 60) {
+    return lang === "es" ? "hace unos segundos" : "just now";
+  }
 
   const diffMins = Math.floor(diffSecs / 60);
-  if (diffMins < 60) return `hace ${diffMins} min`;
+  if (diffMins < 60) {
+    return lang === "es" ? `hace ${diffMins} min` : `${diffMins}m ago`;
+  }
 
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `hace ${diffHours} h`;
+  if (diffHours < 24) {
+    return lang === "es" ? `hace ${diffHours} h` : `${diffHours}h ago`;
+  }
 
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) return "ayer";
-  if (diffDays < 30) return `hace ${diffDays} días`;
+  if (diffDays === 1) {
+    return lang === "es" ? "ayer" : "yesterday";
+  }
+  if (diffDays < 30) {
+    return lang === "es" ? `hace ${diffDays} días` : `${diffDays}d ago`;
+  }
 
-  return new Date(mtimeSecs * 1000).toLocaleDateString("es-ES", {
+  return new Date(mtimeSecs * 1000).toLocaleDateString(locale, {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -70,19 +92,22 @@ export function isPreviewableImageExt(ext: string): boolean {
   return PREVIEWABLE_IMAGE_EXTS.has(normalized);
 }
 
-export function layerBadgeInfo(layerStatus: number): {
+export function layerBadgeInfo(
+  layerStatus: number,
+  lang: AppLanguage = "en",
+): {
   label: string;
   className: string;
 } {
   switch (layerStatus) {
     case 1:
       return {
-        label: "Nombre",
+        label: lang === "es" ? "Nombre" : "Name",
         className: "border-zinc-700/80 bg-zinc-800/80 text-zinc-300",
       };
     case 2:
       return {
-        label: "Texto",
+        label: lang === "es" ? "Texto" : "Text",
         className: "border-sky-500/30 bg-sky-500/15 text-sky-300",
       };
     case 3:

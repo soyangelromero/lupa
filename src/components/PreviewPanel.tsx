@@ -14,9 +14,11 @@ import type {
   ImagePreview,
   SearchResult,
 } from "../types/search";
+import { useLanguage } from "../i18n";
 import {
   extractErrorMessage,
   formatBytes,
+  formatNumber,
   formatRelativeTime,
   isPreviewableImageExt,
   isTauri,
@@ -36,6 +38,7 @@ export function PreviewPanel({
   onOpen,
   onReveal,
 }: PreviewPanelProps) {
+  const { language, t } = useLanguage();
   const [textPreview, setTextPreview] = useState<FilePreview | null>(null);
   const [imagePreview, setImagePreview] = useState<ImagePreview | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -126,26 +129,26 @@ export function PreviewPanel({
   if (!selected) {
     return (
       <section
-        aria-label="Vista previa"
+        aria-label={t.preview.sectionAria}
         className="flex flex-1 flex-col items-center justify-center bg-zinc-950/30 p-6 text-center text-zinc-500"
       >
         <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-800/80 bg-zinc-900/60 text-zinc-600">
           <Eye className="h-5 w-5" />
         </div>
         <p className="mt-3 text-sm text-zinc-400">
-          Selecciona un resultado para ver la vista previa
+          {t.preview.emptyState}
         </p>
       </section>
     );
   }
 
-  const badge = layerBadgeInfo(selected.layer_status);
+  const badge = layerBadgeInfo(selected.layer_status, language);
   const effectiveLayerStatus =
     textPreview?.layer_status ?? selected.layer_status;
 
   return (
     <section
-      aria-label="Vista previa"
+      aria-label={t.preview.sectionAria}
       className="flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-950/30"
     >
       {/* Header */}
@@ -166,7 +169,7 @@ export function PreviewPanel({
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
               <span>{formatBytes(selected.size_bytes)}</span>
               <span className="text-zinc-600">•</span>
-              <span>{formatRelativeTime(selected.mtime_secs)}</span>
+              <span>{formatRelativeTime(selected.mtime_secs, language)}</span>
               {selected.ext && (
                 <>
                   <span className="text-zinc-600">•</span>
@@ -183,20 +186,20 @@ export function PreviewPanel({
             <button
               type="button"
               onClick={() => onOpen(selected.id)}
-              title="Abrir archivo (Enter)"
+              title={t.preview.openTitle}
               className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/25"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              <span>Abrir</span>
+              <span>{t.preview.openLabel}</span>
             </button>
             <button
               type="button"
               onClick={() => onReveal(selected.id)}
-              title="Mostrar en carpeta (Ctrl+Enter)"
+              title={t.preview.folderTitle}
               className="flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-800/80 px-2.5 py-1 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-700/80"
             >
               <FolderOpen className="h-3.5 w-3.5" />
-              <span>Carpeta</span>
+              <span>{t.preview.folderLabel}</span>
             </button>
           </div>
         </div>
@@ -209,19 +212,19 @@ export function PreviewPanel({
           <button
             type="button"
             onClick={handleCopyPath}
-            title="Copiar ruta completa"
-            aria-label="Copiar ruta"
+            title={t.preview.copyTitle}
+            aria-label={t.preview.copyAria}
             className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
           >
             {copied ? (
               <>
                 <Check className="h-3 w-3 text-emerald-400" />
-                <span className="text-emerald-300">Copiado</span>
+                <span className="text-emerald-300">{t.preview.copiedLabel}</span>
               </>
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                <span>Copiar</span>
+                <span>{t.preview.copyLabel}</span>
               </>
             )}
           </button>
@@ -232,13 +235,12 @@ export function PreviewPanel({
       <div className="flex-1 overflow-y-auto p-4">
         {!isTauri() ? (
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 text-xs text-zinc-400">
-            La vista previa completa de archivos e imágenes requiere ejecutar
-            Lupa dentro de la aplicación de escritorio Tauri.
+            {t.preview.tauriOnlyNote}
           </div>
         ) : isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
             <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
-            <span>Cargando vista previa…</span>
+            <span>{t.preview.loading}</span>
           </div>
         ) : error ? (
           <div className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
@@ -255,11 +257,11 @@ export function PreviewPanel({
             <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Texto OCR extraído
+                  {t.preview.ocrHeading}
                 </h3>
                 {textPreview?.truncated && (
                   <span className="text-[10px] text-amber-300/80">
-                    Vista previa limitada a 12 000 caracteres
+                    {t.preview.ocrTruncated}
                   </span>
                 )}
               </div>
@@ -269,15 +271,15 @@ export function PreviewPanel({
                 </pre>
               ) : effectiveLayerStatus === 1 ? (
                 <p className="text-xs italic text-zinc-500">
-                  Pendiente en cola OCR LIFO...
+                  {t.preview.ocrPending}
                 </p>
               ) : effectiveLayerStatus === -1 ? (
                 <p className="text-xs italic text-rose-400/80">
-                  No se pudo extraer texto
+                  {t.preview.ocrFailed}
                 </p>
               ) : (
                 <p className="text-xs italic text-zinc-500">
-                  No se detectó texto en esta imagen.
+                  {t.preview.ocrEmpty}
                 </p>
               )}
             </div>
@@ -286,8 +288,9 @@ export function PreviewPanel({
           <div className="space-y-2.5">
             {textPreview.truncated && (
               <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
-                Vista previa limitada a 12 000 caracteres (
-                {textPreview.total_chars.toLocaleString("es-ES")} en total).
+                {t.preview.textTruncated(
+                  formatNumber(textPreview.total_chars, language),
+                )}
               </div>
             )}
 
@@ -297,22 +300,21 @@ export function PreviewPanel({
               </pre>
             ) : effectiveLayerStatus === 1 ? (
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-400">
-                Solo metadatos indexados. Este archivo aún no tiene contenido
-                de texto extraído o está pendiente de procesamiento.
+                {t.preview.metadataOnly}
               </div>
             ) : effectiveLayerStatus === -1 ? (
               <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-4 text-xs text-rose-300/90">
-                No se pudo extraer texto de este archivo.
+                {t.preview.extractionFailed}
               </div>
             ) : (
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-500">
-                Este archivo no contiene texto legible.
+                {t.preview.noReadableText}
               </div>
             )}
           </div>
         ) : (
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-500">
-            No hay vista previa disponible para este archivo.
+            {t.preview.noPreviewAvailable}
           </div>
         )}
       </div>

@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
-import { Loader2, Minus, Search, Settings, X } from "lucide-react";
+import { Globe, Loader2, Minus, Search, Settings, X } from "lucide-react";
+import { useLanguage } from "../i18n";
 
 export interface SearchBarProps {
   query: string;
@@ -13,7 +14,7 @@ export interface SearchBarProps {
 }
 
 const EXT_FILTERS: Array<{ label: string; value: string | null }> = [
-  { label: "Todos", value: null },
+  { label: "", value: null },
   { label: "PDF", value: "pdf" },
   { label: "DOCX", value: "docx" },
   { label: "PNG", value: "png" },
@@ -32,6 +33,8 @@ export function SearchBar({
   onOpenSettings,
   onHideWindow,
 }: SearchBarProps) {
+  const { language, t, changeLanguageAndPersist } = useLanguage();
+
   const handleClear = () => {
     onQueryChange("");
     inputRef.current?.focus();
@@ -45,7 +48,7 @@ export function SearchBar({
         <div
           data-tauri-drag-region
           className="flex shrink-0 cursor-grab items-center gap-2 pr-1 active:cursor-grabbing"
-          title="Arrastrar ventana"
+          title={t.searchBar.dragWindow}
         >
           <span
             data-tauri-drag-region
@@ -72,11 +75,11 @@ export function SearchBar({
             type="text"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Buscar archivos, código, documentos o texto OCR… (ej: factura ext:pdf)"
+            placeholder={t.searchBar.placeholder}
             autoFocus
             spellCheck={false}
             autoComplete="off"
-            aria-label="Buscar en Lupa"
+            aria-label={t.searchBar.searchAria}
             className="w-full bg-transparent py-1 text-[15px] text-zinc-100 placeholder-zinc-500 outline-none"
           />
         </div>
@@ -86,12 +89,12 @@ export function SearchBar({
           <button
             type="button"
             onClick={handleClear}
-            title="Limpiar búsqueda"
-            aria-label="Limpiar búsqueda"
+            title={t.searchBar.clearTitle}
+            aria-label={t.searchBar.clearTitle}
             className="flex shrink-0 items-center gap-1 rounded-full border border-zinc-700/80 bg-zinc-800/80 px-2 py-0.5 text-[11px] text-zinc-300 transition-colors hover:border-zinc-600 hover:bg-zinc-700/80 hover:text-zinc-100"
           >
             <X className="h-3 w-3" />
-            <span>Limpiar</span>
+            <span>{t.searchBar.clearLabel}</span>
           </button>
         )}
 
@@ -105,9 +108,21 @@ export function SearchBar({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            onClick={() =>
+              void changeLanguageAndPersist(language === "en" ? "es" : "en")
+            }
+            title={t.searchBar.switchLangTitle}
+            aria-label={t.searchBar.switchLangAria}
+            className="flex h-7 items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            <Globe className="h-3.5 w-3.5 text-amber-300/90" />
+            <span>{language.toUpperCase()}</span>
+          </button>
+          <button
+            type="button"
             onClick={onOpenSettings}
-            title="Ajustes (Ctrl+,)"
-            aria-label="Ajustes"
+            title={t.searchBar.settingsTitle}
+            aria-label={t.searchBar.settingsAria}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
           >
             <Settings className="h-4 w-4" />
@@ -115,8 +130,8 @@ export function SearchBar({
           <button
             type="button"
             onClick={onHideWindow}
-            title="Ocultar (Esc)"
-            aria-label="Ocultar ventana"
+            title={t.searchBar.hideTitle}
+            aria-label={t.searchBar.hideAria}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
           >
             <Minus className="h-4 w-4" />
@@ -127,14 +142,16 @@ export function SearchBar({
       {/* Slim quick-filter pill bar */}
       <div className="flex items-center gap-1.5 px-3.5 pb-2">
         <span className="mr-0.5 text-[11px] font-medium text-zinc-500">
-          Tipo:
+          {t.searchBar.typeLabel}
         </span>
         <div className="flex flex-wrap items-center gap-1">
           {EXT_FILTERS.map((item) => {
             const isActive = extFilter === item.value;
+            const label =
+              item.value === null ? t.searchBar.allFilter : item.label;
             return (
               <button
-                key={item.label}
+                key={item.value ?? "__all__"}
                 type="button"
                 onClick={() => {
                   if (item.value === null) {
@@ -149,12 +166,15 @@ export function SearchBar({
                     : "border border-zinc-800 bg-zinc-900/80 text-zinc-400 hover:border-zinc-700 hover:bg-zinc-800/80 hover:text-zinc-200"
                 }`}
               >
-                {item.label}
+                {label}
               </button>
             );
           })}
         </div>
-        <div data-tauri-drag-region className="h-4 flex-1 cursor-grab active:cursor-grabbing" />
+        <div
+          data-tauri-drag-region
+          className="h-4 flex-1 cursor-grab active:cursor-grabbing"
+        />
       </div>
     </header>
   );

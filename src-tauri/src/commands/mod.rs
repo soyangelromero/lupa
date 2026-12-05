@@ -124,8 +124,10 @@ pub async fn get_config(state: State<'_, AppState>) -> AppResult<AppConfig> {
 pub async fn update_config(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    new_config: AppConfig,
+    mut new_config: AppConfig,
 ) -> AppResult<AppConfig> {
+    new_config.language = crate::config::normalize_language(&new_config.language);
+
     let config_to_save = new_config.clone();
     let config_path = state.config_path.clone();
 
@@ -133,32 +135,45 @@ pub async fn update_config(
         .await
         .map_err(|e| AppError::Config(format!("Config save task failed: {e}")))??;
 
-    let old_shortcut = {
+    let old_config = {
         let mut guard = state
             .config
             .write()
             .map_err(|e| AppError::LockPoisoned(format!("Config write lock poisoned: {e}")))?;
-        let prev = guard.shortcut.clone();
+        let prev = guard.clone();
         *guard = new_config.clone();
         prev
     };
 
-    let indexer = Arc::clone(&state.indexer);
-    let reload_cfg = new_config.clone();
-    tokio::task::spawn_blocking(move || indexer.reload_config(reload_cfg))
-        .await
-        .map_err(|e| AppError::Config(format!("Indexer reload task failed: {e}")))??;
+    let indexer_changed = new_config.watch_dirs != old_config.watch_dirs
+        || new_config.excluded_dirs != old_config.excluded_dirs
+        || new_config.excluded_extensions != old_config.excluded_extensions
+        || new_config.max_text_file_bytes != old_config.max_text_file_bytes
+        || new_config.max_ocr_file_bytes != old_config.max_ocr_file_bytes;
 
-    let ocr = Arc::clone(&state.ocr);
-    let ocr_cfg = new_config.clone();
-    tokio::task::spawn_blocking(move || ocr.reload_config(ocr_cfg))
-        .await
-        .map_err(|e| AppError::Ocr(format!("OCR reload task failed: {e}")))?;
+    if indexer_changed {
+        let indexer = Arc::clone(&state.indexer);
+        let reload_cfg = new_config.clone();
+        tokio::task::spawn_blocking(move || indexer.reload_config(reload_cfg))
+            .await
+            .map_err(|e| AppError::Config(format!("Indexer reload task failed: {e}")))??;
+    }
 
-    if new_config.shortcut != old_shortcut {
+    let ocr_changed = new_config.max_ocr_file_bytes != old_config.max_ocr_file_bytes
+        || new_config.ocr_concurrency != old_config.ocr_concurrency;
+
+    if ocr_changed {
+        let ocr = Arc::clone(&state.ocr);
+        let ocr_cfg = new_config.clone();
+        tokio::task::spawn_blocking(move || ocr.reload_config(ocr_cfg))
+            .await
+            .map_err(|e| AppError::Ocr(format!("OCR reload task failed: {e}")))?;
+    }
+
+    if new_config.shortcut != old_config.shortcut {
         let gs = app.global_shortcut();
-        if !old_shortcut.is_empty() {
-            let _ = gs.unregister(old_shortcut.as_str());
+        if !old_config.shortcut.is_empty() {
+            let _ = gs.unregister(old_config.shortcut.as_str());
         }
         let next_shortcut = new_config.shortcut.trim();
         if !next_shortcut.is_empty() {
@@ -166,6 +181,10 @@ pub async fn update_config(
                 tracing::warn!("Failed to register global shortcut `{next_shortcut}`: {err}");
             }
         }
+    }
+
+    if new_config.language != old_config.language {
+        crate::update_tray_language(&app, &new_config.language);
     }
 
     Ok(new_config)

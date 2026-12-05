@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
   CheckCircle2,
+  Languages,
   Loader2,
   Plus,
   Power,
@@ -10,7 +11,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { AppConfig } from "../types/search";
+import type { AppConfig, AppLanguage } from "../types/search";
+import { normalizeLanguage, useLanguage } from "../i18n";
 import { extractErrorMessage, isTauri } from "../utils/format";
 
 export interface SettingsModalProps {
@@ -22,13 +24,14 @@ export interface SettingsModalProps {
 const BYTES_PER_MB = 1024 * 1024;
 
 const SAMPLE_CONFIG: AppConfig = {
-  watch_dirs: ["C:\\Users\\Usuario\\Documentos", "C:\\Users\\Usuario\\Escritorio"],
+  watch_dirs: ["C:\\Users\\User\\Documents", "C:\\Users\\User\\Desktop"],
   excluded_dirs: ["node_modules", ".git", "target", "AppData", "dist", "build"],
   excluded_extensions: ["exe", "dll", "zip", "mp4", "mp3", "iso"],
   max_text_file_bytes: 20 * BYTES_PER_MB,
   max_ocr_file_bytes: 25 * BYTES_PER_MB,
   shortcut: "Alt+Space",
   ocr_concurrency: 1,
+  language: "en",
 };
 
 function parseCommaList(raw: string, stripLeadingDot = false): string[] {
@@ -52,6 +55,10 @@ export function SettingsModal({
   onClose,
   onSaved,
 }: SettingsModalProps) {
+  const { language, t, setLanguage, changeLanguageAndPersist } = useLanguage();
+
+  const [selectedLanguage, setSelectedLanguage] =
+    useState<AppLanguage>(language);
   const [watchDirs, setWatchDirs] = useState<string[]>([]);
   const [newWatchDir, setNewWatchDir] = useState("");
   const [excludedDirsText, setExcludedDirsText] = useState("");
@@ -66,12 +73,20 @@ export function SettingsModal({
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const applyConfig = (cfg: AppConfig) => {
+  const applyConfig = (cfg: AppConfig, fallbackLanguage: AppLanguage) => {
+    const resolvedLang = cfg.language
+      ? normalizeLanguage(cfg.language)
+      : fallbackLanguage;
+    setSelectedLanguage(resolvedLang);
     setWatchDirs(cfg.watch_dirs);
     setExcludedDirsText(cfg.excluded_dirs.join(", "));
     setExcludedExtsText(cfg.excluded_extensions.join(", "));
-    setMaxTextMb(String(Math.max(1, Math.round(cfg.max_text_file_bytes / BYTES_PER_MB))));
-    setMaxOcrMb(String(Math.max(1, Math.round(cfg.max_ocr_file_bytes / BYTES_PER_MB))));
+    setMaxTextMb(
+      String(Math.max(1, Math.round(cfg.max_text_file_bytes / BYTES_PER_MB))),
+    );
+    setMaxOcrMb(
+      String(Math.max(1, Math.round(cfg.max_ocr_file_bytes / BYTES_PER_MB))),
+    );
     setOcrConcurrency(Math.min(4, Math.max(1, cfg.ocr_concurrency || 1)));
     setShortcut(cfg.shortcut || "Alt+Space");
   };
@@ -84,7 +99,7 @@ export function SettingsModal({
     setNewWatchDir("");
 
     if (!isTauri()) {
-      applyConfig(SAMPLE_CONFIG);
+      applyConfig({ ...SAMPLE_CONFIG, language }, language);
       setIsLoading(false);
       return;
     }
@@ -96,7 +111,7 @@ export function SettingsModal({
       try {
         const cfg = await invoke<AppConfig>("get_config");
         if (!cancelled) {
-          applyConfig(cfg);
+          applyConfig(cfg, language);
         }
       } catch (err) {
         if (!cancelled) {
@@ -117,6 +132,12 @@ export function SettingsModal({
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const handleSelectLanguage = (next: AppLanguage) => {
+    setSelectedLanguage(next);
+    void changeLanguageAndPersist(next);
+    setStatusMessage(null);
+  };
 
   const handleAddWatchDir = () => {
     const trimmed = newWatchDir.trim();
@@ -140,11 +161,11 @@ export function SettingsModal({
     const parsedTextMb = Number(maxTextMb);
     const parsedOcrMb = Number(maxOcrMb);
     if (!Number.isFinite(parsedTextMb) || parsedTextMb <= 0) {
-      setError("El tamaño máximo de texto debe ser mayor que 0 MB.");
+      setError(t.settings.errMaxText);
       return;
     }
     if (!Number.isFinite(parsedOcrMb) || parsedOcrMb <= 0) {
-      setError("El tamaño máximo para OCR debe ser mayor que 0 MB.");
+      setError(t.settings.errMaxOcr);
       return;
     }
 
@@ -157,11 +178,13 @@ export function SettingsModal({
       max_ocr_file_bytes: Math.round(parsedOcrMb * BYTES_PER_MB),
       shortcut: trimmedShortcut,
       ocr_concurrency: Math.min(4, Math.max(1, ocrConcurrency)),
+      language: selectedLanguage,
     };
 
     if (!isTauri()) {
-      applyConfig(newConfig);
-      setStatusMessage("Vista previa: configuración aplicada en memoria.");
+      applyConfig(newConfig, selectedLanguage);
+      setLanguage(selectedLanguage);
+      setStatusMessage(t.settings.previewSavedMsg);
       onSaved();
       return;
     }
@@ -169,8 +192,9 @@ export function SettingsModal({
     setIsSaving(true);
     try {
       const saved = await invoke<AppConfig>("update_config", { newConfig });
-      applyConfig(saved);
-      setStatusMessage("Ajustes guardados y aplicados correctamente.");
+      applyConfig(saved, selectedLanguage);
+      setLanguage(normalizeLanguage(saved.language));
+      setStatusMessage(t.settings.savedMsg);
       onSaved();
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -210,13 +234,13 @@ export function SettingsModal({
               id="settings-modal-title"
               className="text-sm font-semibold text-zinc-100"
             >
-              Ajustes de Lupa
+              {t.settings.title}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar ajustes"
+            aria-label={t.settings.closeAria}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
@@ -228,19 +252,59 @@ export function SettingsModal({
           {isLoading ? (
             <div className="flex items-center justify-center gap-2 py-12 text-zinc-400">
               <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
-              <span>Cargando configuración…</span>
+              <span>{t.settings.loading}</span>
             </div>
           ) : (
             <>
+              {/* Language selector */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3 py-2.5">
+                <div className="flex items-start gap-2">
+                  <Languages className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div>
+                    <div className="font-medium text-zinc-200">
+                      {t.settings.languageLabel}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      {t.settings.languageHint}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950/90 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLanguage("en")}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      selectedLanguage === "en"
+                        ? "bg-amber-500/20 text-amber-200"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {t.settings.languageEnglish}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLanguage("es")}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      selectedLanguage === "es"
+                        ? "bg-amber-500/20 text-amber-200"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {t.settings.languageSpanish}
+                  </button>
+                </div>
+              </div>
+
               {/* Watch directories */}
               <div>
                 <label className="mb-1.5 block font-medium text-zinc-200">
-                  Carpetas vigiladas
+                  {t.settings.watchedFolders}
                 </label>
                 <div className="space-y-1.5">
                   {watchDirs.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-zinc-800 px-3 py-2 text-zinc-500">
-                      No hay carpetas configuradas. Añade al menos una ruta.
+                      {t.settings.noFoldersConfigured}
                     </div>
                   ) : (
                     watchDirs.map((dir) => (
@@ -254,8 +318,8 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={() => handleRemoveWatchDir(dir)}
-                          title="Quitar carpeta"
-                          aria-label={`Quitar ${dir}`}
+                          title={t.settings.removeFolderTitle}
+                          aria-label={t.settings.removeFolderAria(dir)}
                           className="shrink-0 rounded p-1 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-rose-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -276,7 +340,7 @@ export function SettingsModal({
                         handleAddWatchDir();
                       }
                     }}
-                    placeholder="Ej: C:\Users\Usuario\Proyectos"
+                    placeholder={t.settings.folderPlaceholder}
                     className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-500/50"
                   />
                   <button
@@ -285,7 +349,7 @@ export function SettingsModal({
                     className="flex shrink-0 items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-700"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Añadir</span>
+                    <span>{t.settings.addButton}</span>
                   </button>
                 </div>
               </div>
@@ -297,7 +361,7 @@ export function SettingsModal({
                     htmlFor="excluded-dirs-input"
                     className="mb-1 block font-medium text-zinc-200"
                   >
-                    Carpetas excluidas (separadas por coma)
+                    {t.settings.excludedDirsLabel}
                   </label>
                   <input
                     id="excluded-dirs-input"
@@ -314,7 +378,7 @@ export function SettingsModal({
                     htmlFor="excluded-exts-input"
                     className="mb-1 block font-medium text-zinc-200"
                   >
-                    Extensiones excluidas (separadas por coma)
+                    {t.settings.excludedExtsLabel}
                   </label>
                   <input
                     id="excluded-exts-input"
@@ -334,7 +398,7 @@ export function SettingsModal({
                     htmlFor="max-text-mb"
                     className="mb-1 block font-medium text-zinc-200"
                   >
-                    Máx. texto (MB)
+                    {t.settings.maxTextLabel}
                   </label>
                   <input
                     id="max-text-mb"
@@ -352,7 +416,7 @@ export function SettingsModal({
                     htmlFor="max-ocr-mb"
                     className="mb-1 block font-medium text-zinc-200"
                   >
-                    Máx. OCR (MB)
+                    {t.settings.maxOcrLabel}
                   </label>
                   <input
                     id="max-ocr-mb"
@@ -367,7 +431,7 @@ export function SettingsModal({
 
                 <div>
                   <span className="mb-1 block font-medium text-zinc-200">
-                    Hilos OCR
+                    {t.settings.ocrThreadsLabel}
                   </span>
                   <div className="grid grid-cols-4 gap-1">
                     {[1, 2, 3, 4].map((n) => (
@@ -392,7 +456,7 @@ export function SettingsModal({
                     htmlFor="shortcut-input"
                     className="mb-1 block font-medium text-zinc-200"
                   >
-                    Atajo global
+                    {t.settings.globalShortcutLabel}
                   </label>
                   <input
                     id="shortcut-input"
@@ -430,7 +494,7 @@ export function SettingsModal({
             className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/20"
           >
             <Power className="h-3.5 w-3.5" />
-            <span>Salir de Lupa</span>
+            <span>{t.settings.quitApp}</span>
           </button>
 
           <div className="flex items-center gap-2">
@@ -439,7 +503,7 @@ export function SettingsModal({
               onClick={onClose}
               className="rounded-lg border border-zinc-700/80 bg-zinc-800/80 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700/80 hover:text-zinc-100"
             >
-              Cerrar
+              {t.settings.closeButton}
             </button>
             <button
               type="button"
@@ -448,7 +512,7 @@ export function SettingsModal({
               className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/20 px-3.5 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
             >
               {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>Guardar cambios</span>
+              <span>{t.settings.saveChanges}</span>
             </button>
           </div>
         </div>

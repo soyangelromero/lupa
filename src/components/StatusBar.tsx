@@ -4,6 +4,8 @@ import type {
   IndexStats,
   OcrStatus,
 } from "../types/search";
+import { useLanguage } from "../i18n";
+import { formatNumber } from "../utils/format";
 
 export interface StatusBarProps {
   stats: IndexStats | null;
@@ -24,6 +26,7 @@ export function StatusBar({
   onTriggerRescan,
   onTogglePauseOcr,
 }: StatusBarProps) {
+  const { language, t } = useLanguage();
   const scanning = isRescanning || Boolean(indexerStatus?.is_scanning);
   const folderCount = indexerStatus?.watched_dirs.length ?? 0;
 
@@ -43,8 +46,8 @@ export function StatusBar({
           />
           <span className="text-zinc-300">
             {scanning
-              ? "Escaneando…"
-              : `Vigilando ${folderCount} ${folderCount === 1 ? "carpeta" : "carpetas"}`}
+              ? t.statusBar.scanning
+              : t.statusBar.watchingFolders(folderCount)}
           </span>
         </div>
 
@@ -52,21 +55,21 @@ export function StatusBar({
 
         <div className="flex items-center gap-2">
           <span>
-            Total:{" "}
+            {t.statusBar.total}{" "}
             <strong className="font-medium text-zinc-200">
-              {stats ? stats.total_files.toLocaleString("es-ES") : "—"}
+              {stats ? formatNumber(stats.total_files, language) : "—"}
             </strong>
           </span>
           <span>
-            Texto:{" "}
+            {t.statusBar.text}{" "}
             <strong className="font-medium text-zinc-200">
-              {stats ? stats.native_text_files.toLocaleString("es-ES") : "—"}
+              {stats ? formatNumber(stats.native_text_files, language) : "—"}
             </strong>
           </span>
           <span>
-            OCR:{" "}
+            {t.statusBar.ocr}{" "}
             <strong className="font-medium text-zinc-200">
-              {stats ? stats.ocr_done_files.toLocaleString("es-ES") : "—"}
+              {stats ? formatNumber(stats.ocr_done_files, language) : "—"}
             </strong>
           </span>
         </div>
@@ -82,10 +85,10 @@ export function StatusBar({
       <div className="flex shrink-0 items-center gap-2">
         {ocrStatus && !ocrStatus.engine_available && (
           <span
-            title="El motor Windows.Media.Ocr solo está disponible en Windows"
+            title={t.statusBar.ocrWindowsOnlyTitle}
             className="rounded border border-zinc-800 bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500"
           >
-            OCR nativo solo en Windows
+            {t.statusBar.ocrWindowsOnlyBadge}
           </span>
         )}
 
@@ -93,8 +96,7 @@ export function StatusBar({
           <div className="flex items-center gap-1.5 rounded border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5">
             {ocrStatus.paused ? (
               <span className="text-[10px] text-amber-300/90">
-                OCR en pausa ({ocrStatus.pending_count}{" "}
-                {ocrStatus.pending_count === 1 ? "pendiente" : "pendientes"})
+                {t.statusBar.ocrPaused(ocrStatus.pending_count)}
               </span>
             ) : (
               <span className="flex items-center gap-1 text-[10px] text-zinc-300">
@@ -109,7 +111,7 @@ export function StatusBar({
                   <span>OCR</span>
                 )}
                 <span className="text-zinc-500">
-                  ({ocrStatus.pending_count} pend.)
+                  {t.statusBar.ocrPendingShort(ocrStatus.pending_count)}
                 </span>
               </span>
             )}
@@ -117,8 +119,12 @@ export function StatusBar({
             <button
               type="button"
               onClick={onTogglePauseOcr}
-              title={ocrStatus.paused ? "Reanudar OCR" : "Pausar OCR"}
-              aria-label={ocrStatus.paused ? "Reanudar OCR" : "Pausar OCR"}
+              title={
+                ocrStatus.paused ? t.statusBar.resumeOcr : t.statusBar.pauseOcr
+              }
+              aria-label={
+                ocrStatus.paused ? t.statusBar.resumeOcr : t.statusBar.pauseOcr
+              }
               className="flex h-4 w-4 items-center justify-center rounded text-zinc-300 transition-colors hover:bg-zinc-700 hover:text-zinc-100"
             >
               {ocrStatus.paused ? (
@@ -134,8 +140,8 @@ export function StatusBar({
           type="button"
           onClick={onTriggerRescan}
           disabled={scanning}
-          title="Reescanear carpetas"
-          aria-label="Reescanear carpetas"
+          title={t.statusBar.rescanFolders}
+          aria-label={t.statusBar.rescanFolders}
           className="flex h-5 w-5 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
         >
           <RefreshCw
@@ -144,7 +150,7 @@ export function StatusBar({
         </button>
 
         <span className="min-w-[46px] text-right font-mono text-[10.5px] text-zinc-400">
-          {elapsedMs !== null ? `${elapsedMs.toFixed(2)} ms` : "Listo"}
+          {elapsedMs !== null ? `${elapsedMs.toFixed(2)} ms` : t.statusBar.ready}
         </span>
       </div>
     </footer>
