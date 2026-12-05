@@ -1,0 +1,128 @@
+name: Build Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Run Rust tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build Windows binary (release)
+        working-directory: src-tauri
+        run: cargo build --release --features custom-protocol
+
+      - name: Stage binary and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $releaseDir = Join-Path $env:GITHUB_WORKSPACE "release-assets"
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          $exeSrc = Join-Path $env:GITHUB_WORKSPACE "src-tauri\target\release\lupa.exe"
+          $exeDst = Join-Path $releaseDir "lupa.exe"
+          Copy-Item -Path $exeSrc -Destination $exeDst -Force
+          $hash = (Get-FileHash -Path $exeDst -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText($sumsPath, "$hash  lupa.exe" + [char]10, $utf8NoBom)
+          Get-Content -Path $sumsPath
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lupa-windows-x64
+          path: |
+            release-assets/lupa.exe
+            release-assets/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = $env:TAG_NAME
+          $releaseDir = Join-Path $env:GITHUB_WORKSPACE "release-assets"
+          $exePath = Join-Path $releaseDir "lupa.exe"
+          $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
+          $shaLine = (Get-Content -Raw -Path $sumsPath).Trim()
+
+          $notesTemplate = @'
+          ## Lupa __TAG__ (Windows x64)
+
+          Buscador local universal 100 % offline con Rust, Tauri v2, SQLite FTS5 y OCR nativo de Windows (`Windows.Media.Ocr`).
+
+          ### Archivos incluidos
+          - `lupa.exe` — Binario portable para Windows x64 (requiere WebView2, preinstalado en Windows 10/11).
+          - `SHA256SUMS.txt` — Suma de verificación SHA-256 de `lupa.exe`.
+
+          ### Verificación SHA-256
+          ```text
+          __SHALINE__
+          ```
+
+          En PowerShell puedes comprobar el binario descargado con:
+          ```powershell
+          Get-FileHash .\lupa.exe -Algorithm SHA256
+          ```
+
+          ### Licencia y Uso Comercial
+          Este software se distribuye bajo la **PolyForm Noncommercial License 1.0.0** (`SPDX: PolyForm-Noncommercial-1.0.0`).
+
+          - **Uso no comercial:** gratuito para uso personal, estudio, investigación y pruebas, conservando los avisos en `LICENSE` y `NOTICE`.
+          - **Uso comercial:** requiere licencia comercial escrita de **Angel Romero**. Contacto comercial: **iangelromero@outlook.com**.
+          '@
+
+          $notes = $notesTemplate.Replace('__TAG__', $tag).Replace('__SHALINE__', $shaLine)
+          $notesPath = Join-Path $releaseDir "release-notes.md"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText($notesPath, $notes + [char]10, $utf8NoBom)
+
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+
+          if ($exists) {
+            gh release edit $tag --title "Lupa $tag" --notes-file $notesPath --draft=false
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release upload $tag $exePath $sumsPath --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag $exePath $sumsPath --title "Lupa $tag" --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

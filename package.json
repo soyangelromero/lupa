@@ -1,0 +1,40 @@
+{
+  "name": "lupa",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Buscador local universal con Rust, Tauri v2, SQLite FTS5 y OCR nativo de Windows",
+  "author": {
+    "name": "Angel Romero",
+    "email": "iangelromero@outlook.com",
+    "url": "https://github.com/soyangelromero"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/soyangelromero/lupa.git"
+  },
+  "homepage": "https://github.com/soyangelromero/lupa",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "@tauri-apps/api": "^2.2.0",
+    "lucide-react": "^0.475.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "@tailwindcss/vite": "^4.0.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.1.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  }
+}
