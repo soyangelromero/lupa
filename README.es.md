@@ -16,6 +16,12 @@ Busca tus archivos en Windows por nombre y por lo que tienen dentro, sin subir n
 
 Lupa es un buscador de archivos de escritorio. Pulsas <kbd>Alt</kbd> + <kbd>Espacio</kbd>, escribes y encuentra el archivo, aunque lo que recuerdes esté dentro de un documento, una foto o un PDF escaneado. Para las imágenes y los escaneos usa el OCR que ya trae Windows, así que tus archivos no salen de tu PC.
 
+<p align="center">
+  <img src="docs/demo-es.gif" width="820" alt="Escribiendo invoice en Lupa y recorriendo los resultados" />
+  <br />
+  <sub>Buscando «invoice» en un PDF, un CSV, un Word, notas y una imagen. Archivos de ejemplo.</sub>
+</p>
+
 ## Instalación
 
 1. Descarga `lupa.exe` desde la [última versión publicada](https://github.com/soyangelromero/lupa/releases/latest).
@@ -41,6 +47,12 @@ Get-FileHash .\lupa.exe -Algorithm SHA256
 De entrada vigila tus carpetas de Documentos, Escritorio, Descargas e Imágenes, y recoge los cambios sobre la marcha. Se salta cosas como `node_modules`, `.git`, ejecutables, vídeo, audio y archivos comprimidos. Puedes cambiar las carpetas y las exclusiones en Ajustes.
 
 Primero se indexan nombres y rutas, y después el texto de los documentos. El OCR va al final, en segundo plano y con menos prioridad, empezando por los archivos más recientes.
+
+<p align="center">
+  <img src="docs/screenshot-es.png" width="820" alt="Vista previa de una imagen con el texto reconocido por OCR" />
+  <br />
+  <sub>Una imagen encontrada por su texto, con el resultado del OCR al lado.</sub>
+</p>
 
 ## Atajos
 

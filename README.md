@@ -16,6 +16,12 @@ Search your files by name and by what's inside them, on Windows, without uploadi
 
 Lupa is a desktop file search app. Press <kbd>Alt</kbd> + <kbd>Space</kbd>, type, and it finds the file, even if the words you remember are inside a document, a photo or a scanned PDF. For images and scans it uses the OCR built into Windows, so your files never leave your PC.
 
+<p align="center">
+  <img src="docs/demo-en.gif" width="820" alt="Typing invoice in Lupa and moving through the results" />
+  <br />
+  <sub>Searching for “invoice” across a PDF, a CSV, a Word file, notes and an image. Sample files.</sub>
+</p>
+
 ## Install
 
 1. Download `lupa.exe` from the [latest release](https://github.com/soyangelromero/lupa/releases/latest).
@@ -41,6 +47,12 @@ Get-FileHash .\lupa.exe -Algorithm SHA256
 By default it watches your Documents, Desktop, Downloads and Pictures folders, and picks up changes as they happen. It skips things like `node_modules`, `.git`, executables, video, audio and archives. You can change folders and exclusions in Settings.
 
 Names and paths are indexed first, then document text. OCR runs last, in the background at lower priority, starting with your newest files.
+
+<p align="center">
+  <img src="docs/screenshot-en.png" width="820" alt="Image preview with the text recognized by OCR" />
+  <br />
+  <sub>An image found by its text, with the OCR result next to it.</sub>
+</p>
 
 ## Shortcuts
 
