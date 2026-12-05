@@ -57,7 +57,7 @@ Get-Content .\SHA256SUMS.txt
 | **Bilingual Interface** | **English by default** with instant live switching to **Spanish**, including real-time **System Tray** menu localization. |
 | **100% Offline & Private** | Zero telemetry, zero external servers, and full local control over indexed folders and exclusions. |
 
-## 🧠 How It Works
+##  How It Works
 
 Lupa decouples fast metadata indexing from deeper text extraction and background OCR so your system stays responsive at all times:
 
