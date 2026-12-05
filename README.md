@@ -6,7 +6,7 @@
 
 <p><strong>Universal Local File Search with Native Windows OCR — 100% Offline &amp; Private</strong></p>
 
-<p>🌐 <strong>English</strong> · <a href="./README.es.md">Español</a></p>
+<p> <strong>English</strong> · <a href="./README.es.md">Español</a></p>
 
 <p>
   <a href="https://github.com/soyangelromero/lupa/releases/latest">
@@ -30,7 +30,7 @@
 
 **Lupa** is an ultra-lightweight desktop file search engine built with **Rust, Tauri v2, SQLite FTS5, and React 19**. It locates files in milliseconds not only by filename, but **by their inner contents** — including text inside images and scanned PDFs via the native **Windows.Media.Ocr** engine, with zero cloud calls.
 
-## ⚡ Download & Quick Start
+##  Download & Quick Start
 
 1. Download the latest portable Windows x64 executable (`lupa.exe`) from **[GitHub Releases](https://github.com/soyangelromero/lupa/releases/latest)**.
 2. Run `lupa.exe` directly — no installer required (**WebView2** is preinstalled on Windows 10/11).
@@ -46,7 +46,7 @@ Get-FileHash .\lupa.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-## ✨ Features
+##  Features
 
 | Capability | Details |
 | --- | --- |
@@ -76,7 +76,7 @@ flowchart LR
     DB --> UI["Tauri v2 + React 19 Spotlight UI"]
 ```
 
-## 🎯 Keyboard Shortcuts
+##  Keyboard Shortcuts
 
 Use global hotkeys, keyboard navigation, and inline query filters directly from the search bar:
 
@@ -90,7 +90,7 @@ Use global hotkeys, keyboard navigation, and inline query filters directly from 
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open the Settings window |
 | <kbd>ext:pdf</kbd> | Filter search results by file extension inline |
 
-## 🌐 Interface Languages
+##  Interface Languages
 
 Lupa ships in **English by default** and supports instant, live language switching between **English** and **Español** without restarting:
 
@@ -99,7 +99,7 @@ Lupa ships in **English by default** and supports instant, live language switchi
 
 Switching languages immediately updates all UI labels, search hints, Settings views, and the **Windows System Tray** context menu.
 
-## 🔧 Development & Building
+##  Development & Building
 
 ### Prerequisites
 
@@ -124,7 +124,7 @@ cd src-tauri && cargo build --release --features custom-protocol
 cd src-tauri && cargo test
 ```
 
-## 📄 License & Commercial Use
+##  License & Commercial Use
 
 Copyright © 2026 **Angel Romero** ([@soyangelromero](https://github.com/soyangelromero)).
 
