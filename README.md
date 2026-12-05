@@ -2,135 +2,97 @@
 
 <img src="src-tauri/icons/128x128.png" width="88" height="88" alt="Lupa logo" />
 
-<h1>Lupa</h1>
+# Lupa
 
-<p><strong>Universal Local File Search with Native Windows OCR — 100% Offline &amp; Private</strong></p>
+Search your files by name and by what's inside them, on Windows, without uploading anything.
 
-<p> <strong>English</strong> · <a href="./README.es.md">Español</a></p>
+**English** · [Español](./README.es.md)
 
-<p>
-  <a href="https://github.com/soyangelromero/lupa/releases/latest">
-    <img src="https://img.shields.io/github/v/release/soyangelromero/lupa?style=flat-square&color=f59e0b" alt="Latest Release" />
-  </a>
-  <a href="https://github.com/soyangelromero/lupa/actions/workflows/release-windows.yml">
-    <img src="https://github.com/soyangelromero/lupa/actions/workflows/release-windows.yml/badge.svg" alt="Windows CI" />
-  </a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0ea5e9?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 | 11 x64" />
-  <img src="https://img.shields.io/badge/Stack-Rust%20%C2%B7%20Tauri%20v2%20%C2%B7%20SQLite%20FTS5%20%C2%B7%20React%2019-18181b?style=flat-square" alt="Tech Stack" />
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-10b981?style=flat-square" alt="PolyForm Noncommercial 1.0.0 License" />
-  </a>
-</p>
-
-[Download](#-download--quick-start) · [Features](#-features) · [Architecture](#-how-it-works) · [Shortcuts](#-keyboard-shortcuts) · [Languages](#-interface-languages) · [Build](#-development--building) · [License](#-license--commercial-use)
+[![Latest release](https://img.shields.io/github/v/release/soyangelromero/lupa?style=flat-square)](https://github.com/soyangelromero/lupa/releases/latest)
+[![Windows build](https://github.com/soyangelromero/lupa/actions/workflows/release-windows.yml/badge.svg)](https://github.com/soyangelromero/lupa/actions/workflows/release-windows.yml)
+[![License](https://img.shields.io/badge/license-PolyForm_Noncommercial-blue?style=flat-square)](./LICENSE)
 
 </div>
 
----
+Lupa is a desktop file search app. Press <kbd>Alt</kbd> + <kbd>Space</kbd>, type, and it finds the file, even if the words you remember are inside a document, a photo or a scanned PDF. For images and scans it uses the OCR built into Windows, so your files never leave your PC.
 
-**Lupa** is an ultra-lightweight desktop file search engine built with **Rust, Tauri v2, SQLite FTS5, and React 19**. It locates files in milliseconds not only by filename, but **by their inner contents** — including text inside images and scanned PDFs via the native **Windows.Media.Ocr** engine, with zero cloud calls.
+## Install
 
-##  Download & Quick Start
+1. Download `lupa.exe` from the [latest release](https://github.com/soyangelromero/lupa/releases/latest).
+2. Run it. There's no installer. It needs WebView2, which Windows 10 and 11 already include.
+3. Press <kbd>Alt</kbd> + <kbd>Space</kbd> to show or hide the search bar.
 
-1. Download the latest portable Windows x64 executable (`lupa.exe`) from **[GitHub Releases](https://github.com/soyangelromero/lupa/releases/latest)**.
-2. Run `lupa.exe` directly — no installer required (**WebView2** is preinstalled on Windows 10/11).
-3. Press <kbd>Alt</kbd> + <kbd>Space</kbd> from anywhere to toggle the search bar.
-
-### Verify Release Integrity (SHA-256)
-
-Download `SHA256SUMS.txt` from the same release page and verify `lupa.exe` in PowerShell before running:
+To check the download, compare its hash with the one in `SHA256SUMS.txt`, published in the same release:
 
 ```powershell
 Get-FileHash .\lupa.exe -Algorithm SHA256
-# Compare the resulting Hash with the entry in SHA256SUMS.txt
-Get-Content .\SHA256SUMS.txt
 ```
 
-##  Features
+## What it searches
 
-| Capability | Details |
+| Files | What gets indexed |
 | --- | --- |
-| **Sub-20 ms Full-Text Search** | Embedded **SQLite FTS5** in **WAL mode** with weighted **BM25** ranking (`name > path > content`), accent-insensitive matching, and highlighted snippets. |
-| **3-Layer Non-Blocking Pipeline** | **Layer 1 (Metadata):** paths, filenames, sizes, and modification dates.<br>**Layer 2 (Native Text):** `.txt`, `.md`, `.json`, source code, `.docx`, and `.pdf` with selectable text, hardened with corruption & zip-bomb guards.<br>**Layer 3 (Silent LIFO OCR):** background OCR for images (`.png`, `.jpg`, `.webp`, etc.) and scanned PDFs via native `Windows.Media.Ocr` running at `THREAD_PRIORITY_BELOW_NORMAL`, prioritizing newest files first. |
-| **Real-Time File Watcher** | Detects created, modified, and deleted files immediately while respecting configurable folder and extension exclusions (e.g., `node_modules`, `.git`, `target`, binaries, media, archives). |
-| **Spotlight-Style Floating UI** | Global <kbd>Alt</kbd> + <kbd>Space</kbd> hotkey, 100% keyboard-first navigation, instant side-by-side text & image preview, and **System Tray** integration. |
-| **Bilingual Interface** | **English by default** with instant live switching to **Spanish**, including real-time **System Tray** menu localization. |
-| **100% Offline & Private** | Zero telemetry, zero external servers, and full local control over indexed folders and exclusions. |
+| Text, Markdown, JSON, source code and similar | Contents |
+| `.docx` | Contents |
+| PDFs with selectable text | Contents |
+| Images and scanned PDFs | Text recognized by OCR |
+| Everything else | Name, path, size and date |
 
-##  How It Works
+By default it watches your Documents, Desktop, Downloads and Pictures folders, and picks up changes as they happen. It skips things like `node_modules`, `.git`, executables, video, audio and archives. You can change folders and exclusions in Settings.
 
-Lupa decouples fast metadata indexing from deeper text extraction and background OCR so your system stays responsive at all times:
+Names and paths are indexed first, then document text. OCR runs last, in the background at lower priority, starting with your newest files.
 
-```mermaid
-flowchart LR
-    W["Watched Folders & File Watcher"] --> L1
-    subgraph Pipeline["3-Layer Non-Blocking Pipeline"]
-        direction TB
-        L1["Layer 1: Metadata (Name, Path, Size, Dates)"]
-        L2["Layer 2: Native Text (TXT, MD, Code, DOCX, PDF)"]
-        L3["Layer 3: Silent LIFO OCR (Windows.Media.Ocr)"]
-    end
-    L1 --> DB["SQLite FTS5 (WAL Mode + Weighted BM25)"]
-    L2 --> DB
-    L3 --> DB
-    DB --> UI["Tauri v2 + React 19 Spotlight UI"]
-```
+## Shortcuts
 
-##  Keyboard Shortcuts
-
-Use global hotkeys, keyboard navigation, and inline query filters directly from the search bar:
-
-| Shortcut / Filter | Action |
+| Key | Action |
 | --- | --- |
-| <kbd>Alt</kbd> + <kbd>Space</kbd> | Show or hide Lupa *(configurable in Settings)* |
-| <kbd>↑</kbd> / <kbd>↓</kbd> | Navigate search results |
-| <kbd>Enter</kbd> | Open the selected file |
-| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Reveal the selected file in File Explorer |
-| <kbd>Esc</kbd> | Clear search query / hide floating window |
-| <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open the Settings window |
-| <kbd>ext:pdf</kbd> | Filter search results by file extension inline |
+| <kbd>Alt</kbd> + <kbd>Space</kbd> | Show or hide Lupa (configurable) |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Move through results |
+| <kbd>Enter</kbd> | Open the file |
+| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Show it in File Explorer |
+| <kbd>Esc</kbd> | Clear the search, or hide the window |
+| <kbd>Ctrl</kbd> + <kbd>,</kbd> | Settings |
 
-##  Interface Languages
+Add `ext:pdf` (or any other extension) to your search to filter by file type.
 
-Lupa ships in **English by default** and supports instant, live language switching between **English** and **Español** without restarting:
+The interface is in English by default. You can switch to Spanish from the `EN` / `ES` button or from Settings.
 
-- Click the **`EN` / `ES`** toggle in the app header, or
-- Open Settings (<kbd>Ctrl</kbd> + <kbd>,</kbd>) and select your preferred interface language.
+## Limitations
 
-Switching languages immediately updates all UI labels, search hints, Settings views, and the **Windows System Tray** context menu.
+- Windows only.
+- OCR depends on the language packs installed in Windows.
+- Scanned PDFs are read up to page 30.
+- A PDF that already has some selectable text isn't run through OCR, so scanned pages mixed into it won't be searchable.
+- By default, contents aren't read from documents over 20 MB, or text from images over 25 MB. Very long files are only indexed up to 500,000 characters.
 
-##  Development & Building
+## Building from source
 
-### Prerequisites
+You need Node.js 20 or later, stable Rust, and the Visual Studio C++ Build Tools.
 
-- **Node.js 20+** and `npm`
-- **Rust** (stable toolchain)
-- **Windows 10/11**: **WebView2** (preinstalled) and **Visual Studio C++ Build Tools**
-
-### Commands
-
-```bash
-# Install frontend dependencies
+```powershell
 npm install
 
-# Run in development mode
+# development
 npm run tauri dev
 
-# Build frontend & production Windows binary
+# release build
 npm run build
-cd src-tauri && cargo build --release --features custom-protocol
+cd src-tauri
+cargo build --release --features custom-protocol
 
-# Run Rust test suite
-cd src-tauri && cargo test
+# tests
+cargo test
 ```
 
-##  License & Commercial Use
+Built with Rust, Tauri 2, React 19 and SQLite (FTS5).
 
-Copyright © 2026 **Angel Romero** ([@soyangelromero](https://github.com/soyangelromero)).
+## License
 
-Distributed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** (`SPDX: PolyForm-Noncommercial-1.0.0`).
+Copyright © 2026 Angel Romero ([@soyangelromero](https://github.com/soyangelromero)).
 
-- **Free for Noncommercial Use:** Permitted without charge for personal use, study, research, testing, modification, and noncommercial redistribution, provided you retain the copyright and notice attributions in [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
-- **Commercial Use Requires a License:** Any commercial use — including use inside for-profit businesses, integration into paid products, or commercial service delivery — requires a **written commercial license** from **Angel Romero**.
+Lupa is released under the [PolyForm Noncommercial License 1.0.0](./LICENSE).
 
-> For commercial licensing inquiries, contact **Angel Romero** at **[iangelromero@outlook.com](mailto:iangelromero@outlook.com)**.
+- Noncommercial use is free, including personal use, study, research, testing, modification and redistribution, as long as you keep the notices in [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
+- Commercial use, including inside a for-profit business, in a paid product or as part of a commercial service, requires a written license from me.
+
+For a commercial license, write to [iangelromero@outlook.com](mailto:iangelromero@outlook.com).
