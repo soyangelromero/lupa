@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { IndexStats, SearchResult } from "../types/search";
+import { useLanguage } from "../i18n";
 import {
   formatBytes,
   formatRelativeTime,
@@ -95,15 +96,6 @@ function renderMarkedText(snippet: string) {
   );
 }
 
-const SHORTCUTS: Array<{ keys: string; desc: string }> = [
-  { keys: "Alt+Espacio", desc: "Mostrar u ocultar Lupa" },
-  { keys: "↑ / ↓", desc: "Navegar entre resultados" },
-  { keys: "Enter", desc: "Abrir archivo seleccionado" },
-  { keys: "Ctrl+Enter", desc: "Mostrar en carpeta" },
-  { keys: "ext:pdf", desc: "Filtrar por extensión" },
-  { keys: "Ctrl+,", desc: "Abrir ajustes" },
-];
-
 export function ResultList({
   results,
   selectedIndex,
@@ -114,6 +106,7 @@ export function ResultList({
   onSelect,
   onOpen,
 }: ResultListProps) {
+  const { language, t } = useLanguage();
   const hasActiveSearch = Boolean(query.trim() || extFilter);
 
   const activeRowRef = useCallback(
@@ -128,7 +121,7 @@ export function ResultList({
 
   return (
     <section
-      aria-label="Resultados de búsqueda"
+      aria-label={t.results.sectionAria}
       className="flex w-[46%] min-w-[340px] shrink-0 flex-col overflow-y-auto border-r border-zinc-800/80 bg-zinc-950/60"
     >
       {error && (
@@ -144,21 +137,20 @@ export function ResultList({
             <div className="flex items-center gap-2 text-zinc-200">
               <Sparkles className="h-4 w-4 text-amber-400" />
               <h2 className="text-sm font-semibold">
-                Búsqueda instantánea local
+                {t.results.emptyTitle}
               </h2>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Escribe para buscar por nombre de archivo, contenido de documentos,
-              código fuente o texto extraído con OCR.
+              {t.results.emptyDescription}
             </p>
 
             <div className="mt-4 border-t border-zinc-800/80 pt-3">
               <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                 <Keyboard className="h-3.5 w-3.5" />
-                <span>Atajos rápidos</span>
+                <span>{t.results.shortcutsHeading}</span>
               </div>
               <div className="grid grid-cols-1 gap-1.5">
-                {SHORTCUTS.map((sc) => (
+                {t.results.shortcuts.map((sc) => (
                   <div
                     key={sc.keys}
                     className="flex items-center justify-between gap-2 text-xs"
@@ -176,13 +168,13 @@ export function ResultList({
           <div className="mt-3 rounded-lg border border-zinc-800/60 bg-zinc-900/30 px-3 py-2 text-[11px] text-zinc-400">
             {stats ? (
               <div className="flex items-center justify-between">
-                <span>Índice local listo</span>
+                <span>{t.results.indexReady}</span>
                 <span className="font-medium text-zinc-200">
-                  {stats.total_files.toLocaleString("es-ES")} archivos
+                  {t.results.fileCount(stats.total_files)}
                 </span>
               </div>
             ) : (
-              <span>Esperando estadísticas del índice…</span>
+              <span>{t.results.waitingStats}</span>
             )}
           </div>
         </div>
@@ -192,20 +184,20 @@ export function ResultList({
             <SearchX className="h-5 w-5" />
           </div>
           <p className="mt-3 text-sm font-medium text-zinc-300">
-            Sin resultados
+            {t.results.noResults}
           </p>
           <p className="mt-1 text-xs text-zinc-500">
             {query.trim()
-              ? `No hay coincidencias para «${query.trim()}»`
-              : "No hay archivos con este filtro"}
-            {extFilter ? ` en .${extFilter}` : ""}.
+              ? t.results.noMatchesFor(query.trim())
+              : t.results.noFilesWithFilter}
+            {extFilter ? t.results.inExt(extFilter) : ""}.
           </p>
         </div>
       ) : (
         <div className="divide-y divide-zinc-800/50 py-1">
           {results.map((item, idx) => {
             const active = idx === selectedIndex;
-            const badge = layerBadgeInfo(item.layer_status);
+            const badge = layerBadgeInfo(item.layer_status, language);
             return (
               <button
                 key={item.id}
@@ -245,7 +237,7 @@ export function ResultList({
                     </span>
                     <span className="shrink-0 text-zinc-600">•</span>
                     <span className="shrink-0">
-                      {formatRelativeTime(item.mtime_secs)}
+                      {formatRelativeTime(item.mtime_secs, language)}
                     </span>
                   </div>
 

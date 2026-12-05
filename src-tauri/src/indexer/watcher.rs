@@ -196,6 +196,7 @@ mod tests {
 
         let mut handle = start_watcher(db.clone(), config).unwrap();
         assert_eq!(handle.watched_dirs.len(), 1);
+        std::thread::sleep(Duration::from_millis(100));
 
         let file_path = dir.path().join("hello.txt");
         fs::write(&file_path, "contenido dinamico watcher").unwrap();

@@ -50,24 +50,48 @@ fn toggle_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let toggle_item = MenuItem::with_id(
-        app,
-        "toggle",
-        "Mostrar / Ocultar Lupa",
-        true,
-        None::<&str>,
-    )?;
-    let rescan_item = MenuItem::with_id(
-        app,
-        "rescan",
-        "Re-escanear carpetas",
-        true,
-        None::<&str>,
-    )?;
-    let quit_item = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+fn tray_labels(lang: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    if crate::config::normalize_language(lang) == "es" {
+        (
+            "Mostrar / Ocultar Lupa",
+            "Reescanear carpetas",
+            "Salir",
+            "Lupa — Buscador Local",
+        )
+    } else {
+        (
+            "Show / Hide Lupa",
+            "Rescan folders",
+            "Quit",
+            "Lupa — Local Search",
+        )
+    }
+}
 
-    let menu = Menu::with_items(app, &[&toggle_item, &rescan_item, &quit_item])?;
+fn build_tray_menu<R: tauri::Runtime, M: tauri::Manager<R>>(
+    manager: &M,
+    lang: &str,
+) -> tauri::Result<Menu<R>> {
+    let (toggle_label, rescan_label, quit_label, _) = tray_labels(lang);
+    let toggle_item = MenuItem::with_id(manager, "toggle", toggle_label, true, None::<&str>)?;
+    let rescan_item = MenuItem::with_id(manager, "rescan", rescan_label, true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(manager, "quit", quit_label, true, None::<&str>)?;
+    Menu::with_items(manager, &[&toggle_item, &rescan_item, &quit_item])
+}
+
+pub fn update_tray_language(app: &tauri::AppHandle, lang: &str) {
+    let (_, _, _, tooltip) = tray_labels(lang);
+    if let Some(tray) = app.tray_by_id("lupa-tray") {
+        if let Ok(menu) = build_tray_menu(app, lang) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+}
+
+fn setup_tray(app: &tauri::App, lang: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let (_, _, _, tooltip) = tray_labels(lang);
+    let menu = build_tray_menu(app, lang)?;
 
     let mut tray_builder = TrayIconBuilder::with_id("lupa-tray")
         .menu(&menu)
@@ -78,7 +102,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     tray_builder
-        .tooltip("Lupa — Buscador Local")
+        .tooltip(tooltip)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -149,6 +173,7 @@ pub fn run() {
             let db_path = data_dir.join("lupa.db");
 
             let config = AppConfig::load_or_default(&config_path)?;
+            let initial_language = config.language.clone();
             let shortcut = config.shortcut.clone();
             let db = Database::open(&db_path)?;
 
@@ -175,7 +200,7 @@ pub fn run() {
                 tracing::warn!("Failed to register global shortcut `{shortcut}`: {err}");
             }
 
-            if let Err(err) = setup_tray(app) {
+            if let Err(err) = setup_tray(app, &initial_language) {
                 tracing::warn!("System tray unavailable: {err}");
             }
 

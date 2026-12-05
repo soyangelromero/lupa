@@ -71,17 +71,88 @@ pub fn is_excluded_extension(ext: &str, config: &AppConfig) -> bool {
     })
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(s) = path.to_str() {
+            if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{rest}"));
+            }
+            if let Some(rest) = s.strip_prefix(r"\\?\") {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return strip_windows_verbatim_prefix(&canon);
+    }
+
+    let mut tail_parts = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        tail_parts.push(name.to_os_string());
+        match cursor.parent() {
+            Some(parent) => {
+                if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+                    let mut out = strip_windows_verbatim_prefix(&canon_parent);
+                    for part in tail_parts.into_iter().rev() {
+                        out.push(part);
+                    }
+                    return out;
+                }
+                cursor = parent;
+            }
+            None => break,
+        }
+    }
+
+    strip_windows_verbatim_prefix(path)
+}
+
+fn strip_prefix_platform(path: &Path, base: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = path.strip_prefix(base) {
+        return Some(rel.to_path_buf());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let path_comps: Vec<Component<'_>> = path.components().collect();
+        let base_comps: Vec<Component<'_>> = base.components().collect();
+        if base_comps.is_empty() || path_comps.len() < base_comps.len() {
+            return None;
+        }
+        let matches = base_comps.iter().zip(path_comps.iter()).all(|(b, p)| {
+            b.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&p.as_os_str().to_string_lossy())
+        });
+        if matches {
+            let mut rel = PathBuf::new();
+            for comp in &path_comps[base_comps.len()..] {
+                rel.push(comp.as_os_str());
+            }
+            return Some(rel);
+        }
+    }
+
+    None
+}
+
 pub fn is_path_excluded(path: &Path, config: &AppConfig) -> bool {
     let is_dir = path.is_dir();
 
     // Find the most specific configured watch_dir that contains `path`, so that
-    // ancestor directories above a watch_dir (e.g. `/tmp/build/watch_root/...`)
-    // never cause false exclusions.
-    let mut best_rel: Option<&Path> = None;
+    // ancestor directories above a watch_dir (e.g. `/tmp/build/watch_root/...`
+    // or `C:\Users\RUNNER~1\AppData\Local\Temp\...`) never cause false exclusions.
+    let mut best_rel: Option<PathBuf> = None;
     let mut best_components = 0usize;
     for watch_dir in &config.watch_dirs {
         let wd_path = Path::new(watch_dir);
-        if let Ok(rel) = path.strip_prefix(wd_path) {
+        if let Some(rel) = strip_prefix_platform(path, wd_path) {
             let count = wd_path.components().count();
             if best_rel.is_none() || count > best_components {
                 best_rel = Some(rel);
@@ -90,24 +161,38 @@ pub fn is_path_excluded(path: &Path, config: &AppConfig) -> bool {
         }
     }
 
-    let dir_portion = match best_rel {
+    if best_rel.is_none() && !config.watch_dirs.is_empty() {
+        let canon_path = canonicalize_best_effort(path);
+        for watch_dir in &config.watch_dirs {
+            let canon_wd = canonicalize_best_effort(Path::new(watch_dir));
+            if let Some(rel) = strip_prefix_platform(&canon_path, &canon_wd) {
+                let count = canon_wd.components().count();
+                if best_rel.is_none() || count > best_components {
+                    best_rel = Some(rel);
+                    best_components = count;
+                }
+            }
+        }
+    }
+
+    let dir_portion_buf: PathBuf = match best_rel {
         Some(rel) => {
             if is_dir {
                 rel
             } else {
-                rel.parent().unwrap_or_else(|| Path::new(""))
+                rel.parent().unwrap_or_else(|| Path::new("")).to_path_buf()
             }
         }
         None => {
             if is_dir {
-                path
+                path.to_path_buf()
             } else {
-                path.parent().unwrap_or_else(|| Path::new(""))
+                path.parent().unwrap_or_else(|| Path::new("")).to_path_buf()
             }
         }
     };
 
-    for component in dir_portion.components() {
+    for component in dir_portion_buf.components() {
         if let Component::Normal(name) = component {
             if let Some(name_str) = name.to_str() {
                 if is_excluded_dir(name_str, config) {
@@ -480,18 +565,18 @@ mod tests {
         let temp = tempdir().unwrap();
         let root = temp.path();
 
-        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
-        fs::create_dir_all(root.join(".git/objects")).unwrap();
+        fs::create_dir_all(root.join("node_modules").join("pkg")).unwrap();
+        fs::create_dir_all(root.join(".git").join("objects")).unwrap();
         fs::create_dir_all(root.join("docs")).unwrap();
 
-        fs::write(root.join("node_modules/pkg/index.js"), "console.log('ignored')").unwrap();
-        fs::write(root.join(".git/config"), "[core]\nrepositoryformatversion = 0").unwrap();
-        fs::write(root.join("docs/installer.exe"), b"MZbinary").unwrap();
-        fs::write(root.join("docs/archive.zip"), b"PK\x03\x04zipped").unwrap();
-        fs::write(root.join("docs/small.txt"), "quarterly budget report").unwrap();
+        fs::write(root.join("node_modules").join("pkg").join("index.js"), "console.log('ignored')").unwrap();
+        fs::write(root.join(".git").join("config"), "[core]\nrepositoryformatversion = 0").unwrap();
+        fs::write(root.join("docs").join("installer.exe"), b"MZbinary").unwrap();
+        fs::write(root.join("docs").join("archive.zip"), b"PK\x03\x04zipped").unwrap();
+        fs::write(root.join("docs").join("small.txt"), "quarterly budget report").unwrap();
 
         let oversized_body = format!("oversized_unique_token {}", "x".repeat(600));
-        fs::write(root.join("docs/big.txt"), &oversized_body).unwrap();
+        fs::write(root.join("docs").join("big.txt"), &oversized_body).unwrap();
 
         let db = Database::open_in_memory().unwrap();
         let cfg = test_config(vec![root.to_string_lossy().into_owned()]);
@@ -506,25 +591,25 @@ mod tests {
 
         // Excluded dirs and extensions should never enter SQLite.
         assert!(db
-            .get_file_by_path(&root.join("node_modules/pkg/index.js").to_string_lossy())
+            .get_file_by_path(&root.join("node_modules").join("pkg").join("index.js").to_string_lossy())
             .unwrap()
             .is_none());
         assert!(db
-            .get_file_by_path(&root.join(".git/config").to_string_lossy())
+            .get_file_by_path(&root.join(".git").join("config").to_string_lossy())
             .unwrap()
             .is_none());
         assert!(db
-            .get_file_by_path(&root.join("docs/installer.exe").to_string_lossy())
+            .get_file_by_path(&root.join("docs").join("installer.exe").to_string_lossy())
             .unwrap()
             .is_none());
         assert!(db
-            .get_file_by_path(&root.join("docs/archive.zip").to_string_lossy())
+            .get_file_by_path(&root.join("docs").join("archive.zip").to_string_lossy())
             .unwrap()
             .is_none());
 
         // Oversized text file keeps Layer 1 metadata only and skips Layer 2 content.
         let big_rec = db
-            .get_file_by_path(&root.join("docs/big.txt").to_string_lossy())
+            .get_file_by_path(&root.join("docs").join("big.txt").to_string_lossy())
             .unwrap()
             .unwrap();
         assert_eq!(big_rec.layer_status, LayerStatus::Metadata.as_i32());

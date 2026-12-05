@@ -38,11 +38,39 @@ jobs:
 
       - name: Run Rust tests
         working-directory: src-tauri
-        run: cargo test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $lines = @(cargo test 2>&1 | ForEach-Object { "$_" })
+          $code = $LASTEXITCODE
+          $lines | ForEach-Object { Write-Output $_ }
+          if ($code -ne 0) {
+            $lf = [string][char]10
+            $cr = [string][char]13
+            $tail = ($lines | Select-Object -Last 50) -join $lf
+            $escaped = $tail.Replace('%', '%25').Replace($cr, '%0D').Replace($lf, '%0A')
+            Write-Output "::error title=cargo test failed::$escaped"
+            exit $code
+          }
 
       - name: Build Windows binary (release)
         working-directory: src-tauri
-        run: cargo build --release --features custom-protocol
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $lines = @(cargo build --release --features custom-protocol 2>&1 | ForEach-Object { "$_" })
+          $code = $LASTEXITCODE
+          $lines | ForEach-Object { Write-Output $_ }
+          if ($code -ne 0) {
+            $lf = [string][char]10
+            $cr = [string][char]13
+            $tail = ($lines | Select-Object -Last 50) -join $lf
+            $escaped = $tail.Replace('%', '%25').Replace($cr, '%0D').Replace($lf, '%0A')
+            Write-Output "::error title=cargo build failed::$escaped"
+            exit $code
+          }
 
       - name: Stage binary and generate SHA256SUMS.txt
         shell: pwsh
@@ -56,6 +84,10 @@ jobs:
           $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
           [System.IO.File]::WriteAllText($sumsPath, "$hash  lupa.exe" + [char]10, $utf8NoBom)
+          $bytes = [System.IO.File]::ReadAllBytes($sumsPath)
+          if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { throw "Unexpected UTF-8 BOM in SHA256SUMS.txt" }
+          $rawSums = [System.Text.Encoding]::UTF8.GetString($bytes)
+          if ($rawSums -notmatch '^[0-9a-f]{64}  lupa\.exe\n$') { throw "Invalid SHA256SUMS.txt format: $rawSums" }
           Get-Content -Path $sumsPath
 
       - name: Upload release artifacts
@@ -84,6 +116,9 @@ jobs:
           ## Lupa __TAG__ (Windows x64)
 
           Buscador local universal 100 % offline con Rust, Tauri v2, SQLite FTS5 y OCR nativo de Windows (`Windows.Media.Ocr`).
+
+          ### Novedades
+          - Interfaz en inglés por defecto con selector instantáneo a español (incluyendo la bandeja del sistema).
 
           ### Archivos incluidos
           - `lupa.exe` — Binario portable para Windows x64 (requiere WebView2, preinstalado en Windows 10/11).

@@ -9,6 +9,14 @@ use crate::error::{AppError, AppResult};
 pub const DEFAULT_MAX_TEXT_FILE_BYTES: u64 = 20 * 1024 * 1024;
 pub const DEFAULT_MAX_OCR_FILE_BYTES: u64 = 25 * 1024 * 1024;
 
+pub fn normalize_language(lang: &str) -> String {
+    if lang.trim().eq_ignore_ascii_case("es") {
+        "es".to_string()
+    } else {
+        "en".to_string()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AppConfig {
@@ -19,6 +27,7 @@ pub struct AppConfig {
     pub max_ocr_file_bytes: u64,
     pub shortcut: String,
     pub ocr_concurrency: usize,
+    pub language: String,
 }
 
 impl Default for AppConfig {
@@ -76,6 +85,7 @@ impl Default for AppConfig {
             max_ocr_file_bytes: DEFAULT_MAX_OCR_FILE_BYTES,
             shortcut: "Alt+Space".to_string(),
             ocr_concurrency: 1,
+            language: "en".to_string(),
         }
     }
 }
@@ -89,12 +99,14 @@ impl AppConfig {
         }
 
         let raw = fs::read_to_string(path)?;
-        serde_json::from_str::<Self>(&raw).map_err(|e| {
+        let mut cfg = serde_json::from_str::<Self>(&raw).map_err(|e| {
             AppError::Config(format!(
                 "Failed to parse configuration at {}: {e}",
                 path.display()
             ))
-        })
+        })?;
+        cfg.language = normalize_language(&cfg.language);
+        Ok(cfg)
     }
 
     pub fn save(&self, path: &Path) -> AppResult<()> {
@@ -126,14 +138,27 @@ mod tests {
         assert_eq!(created.max_ocr_file_bytes, DEFAULT_MAX_OCR_FILE_BYTES);
         assert_eq!(created.shortcut, "Alt+Space");
         assert_eq!(created.ocr_concurrency, 1);
+        assert_eq!(created.language, "en");
 
         let mut updated = created.clone();
         updated.shortcut = "Ctrl+Space".to_string();
         updated.ocr_concurrency = 2;
+        updated.language = "es".to_string();
         updated.save(&path).unwrap();
 
         let reloaded = AppConfig::load_or_default(&path).unwrap();
         assert_eq!(reloaded, updated);
+    }
+
+    #[test]
+    fn normalize_language_defaults_to_english() {
+        assert_eq!(normalize_language("en"), "en");
+        assert_eq!(normalize_language("EN"), "en");
+        assert_eq!(normalize_language(""), "en");
+        assert_eq!(normalize_language("fr"), "en");
+        assert_eq!(normalize_language("es"), "es");
+        assert_eq!(normalize_language("ES"), "es");
+        assert_eq!(normalize_language(" es "), "es");
     }
 
     #[test]
