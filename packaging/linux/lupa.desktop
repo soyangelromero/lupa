@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Lupa
+GenericName=File search
+GenericName[es]=Buscador de archivos
+Comment=Find your files by name and by what is inside them
+Comment[es]=Busca tus archivos por nombre y por lo que tienen dentro
+Exec=lupa show
+Icon=lupa
+Terminal=false
+Categories=Utility;
+Keywords=search;find;files;ocr;buscar;archivos;documentos;
+StartupWMClass=lupa
+StartupNotify=true

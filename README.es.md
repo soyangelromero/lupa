@@ -1,102 +1,129 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128.png" width="88" height="88" alt="Logo de Lupa" />
+<img src="crates/app/assets/icon.svg" width="88" height="88" alt="Logo de Lupa" />
 
 # Lupa
 
-Busca tus archivos en Windows por nombre y por lo que tienen dentro, sin subir nada a internet.
+Busca tus archivos por nombre y por lo que tienen dentro, en Windows y Linux, sin subir nada a internet.
 
 [English](./README.md) · **Español**
 
 [![Última versión](https://img.shields.io/github/v/release/soyangelromero/lupa?style=flat-square)](https://github.com/soyangelromero/lupa/releases/latest)
-[![Compilación de Windows](https://github.com/soyangelromero/lupa/actions/workflows/release-windows.yml/badge.svg)](https://github.com/soyangelromero/lupa/actions/workflows/release-windows.yml)
+[![CI](https://github.com/soyangelromero/lupa/actions/workflows/ci.yml/badge.svg)](https://github.com/soyangelromero/lupa/actions/workflows/ci.yml)
 [![Licencia](https://img.shields.io/badge/licencia-PolyForm_Noncommercial-blue?style=flat-square)](./LICENSE)
 
 </div>
 
-Lupa es un buscador de archivos de escritorio. Pulsas <kbd>Alt</kbd> + <kbd>Espacio</kbd>, escribes y encuentra el archivo, aunque lo que recuerdes esté dentro de un documento, una foto o un PDF escaneado. Para las imágenes y los escaneos usa el OCR que ya trae Windows, así que tus archivos no salen de tu PC.
+Pulsas un atajo, escribes y Lupa encuentra el archivo, aunque lo que recuerdes esté dentro de un documento, una foto o un PDF escaneado. Todo se lee y se guarda en tu equipo.
 
 <p align="center">
-  <img src="docs/demo-es.gif" width="820" alt="Escribiendo invoice en Lupa y recorriendo los resultados" />
+  <img src="docs/busqueda-es.png" width="820" alt="Lupa buscando «factura luz», con la vista previa del archivo encontrado" />
   <br />
-  <sub>Buscando «invoice» en un PDF, un CSV, un Word, notas y una imagen. Archivos de ejemplo.</sub>
+  <sub>Buscando «factura luz» entre documentos, notas e imágenes. Archivos de ejemplo.</sub>
 </p>
 
 ## Instalación
 
-1. Descarga `lupa.exe` desde la [última versión publicada](https://github.com/soyangelromero/lupa/releases/latest).
-2. Ejecútalo. No hay instalador. Necesita WebView2, que Windows 10 y 11 ya incluyen.
-3. Pulsa <kbd>Alt</kbd> + <kbd>Espacio</kbd> para mostrar u ocultar la barra de búsqueda.
+### Windows
 
-Si quieres comprobar la descarga, compara su hash con el de `SHA256SUMS.txt`, que está en la misma versión:
+Descarga `lupa.exe` de la [última versión](https://github.com/soyangelromero/lupa/releases/latest) y ejecútalo. No hay instalador. <kbd>Alt</kbd> + <kbd>Espacio</kbd> muestra y oculta la ventana; puedes cambiarlo en Ajustes.
 
-```powershell
-Get-FileHash .\lupa.exe -Algorithm SHA256
+### Linux
+
+Descarga `lupa-linux-x64.tar.gz` de la [última versión](https://github.com/soyangelromero/lupa/releases/latest):
+
+```sh
+tar xf lupa-linux-x64.tar.gz
+./lupa-linux-x64/install.sh
 ```
+
+Se instala en `~/.local`, sin `sudo`. Para quitarlo, `install.sh --uninstall`.
+
+Para leer el texto de imágenes y escaneos hace falta Tesseract con tu idioma. En Arch y Omarchy:
+
+```sh
+sudo pacman -S tesseract tesseract-data-spa
+```
+
+En Wayland las aplicaciones no pueden registrar atajos globales, así que el atajo se pone en el escritorio y ejecuta `lupa toggle`. En Omarchy, añade esto a `~/.config/hypr/bindings.lua` con la combinación que quieras:
+
+```lua
+o.bind("SUPER + B", "Lupa", "~/.local/bin/lupa toggle")
+```
+
+En Omarchy, Lupa usa los colores de tu tema y cambia con él.
 
 ## Qué busca
 
-| Archivos | Qué se indexa |
+| Archivos | Qué se lee |
 | --- | --- |
-| Texto, Markdown, JSON, código fuente y similares | El contenido |
-| `.docx` | El contenido |
-| PDF con texto seleccionable | El contenido |
-| Imágenes y PDF escaneados | El texto que reconoce el OCR |
-| Todo lo demás | Nombre, ruta, tamaño y fecha |
+| Texto, Markdown, HTML, código, CSV, JSON... | El contenido |
+| Word (`.docx`), Excel, PowerPoint (`.pptx`), LibreOffice, RTF, EPUB | El contenido |
+| PDF | El contenido; las páginas escaneadas pasan por el OCR |
+| PNG, JPG, WebP, BMP, TIFF, GIF | El texto que reconoce el OCR |
+| Todo lo demás | Nombre, carpeta, tamaño y fecha |
 
-De entrada vigila tus carpetas de Documentos, Escritorio, Descargas e Imágenes, y recoge los cambios sobre la marcha. Se salta cosas como `node_modules`, `.git`, ejecutables, vídeo, audio y archivos comprimidos. Puedes cambiar las carpetas y las exclusiones en Ajustes.
+De entrada busca en Documentos, Escritorio, Descargas e Imágenes, y recoge los cambios sobre la marcha. Se salta `node_modules`, `.git` y parecidos, y lo que ignore tu `.gitignore`. Todo eso se cambia en Ajustes.
 
-Primero se indexan nombres y rutas, y después el texto de los documentos. El OCR va al final, en segundo plano y con menos prioridad, empezando por los archivos más recientes.
+## Afinar la búsqueda
 
-<p align="center">
-  <img src="docs/screenshot-es.png" width="820" alt="Vista previa de una imagen con el texto reconocido por OCR" />
-  <br />
-  <sub>Una imagen encontrada por su texto, con el resultado del OCR al lado.</sub>
-</p>
+No hace falta poner tildes, y si te equivocas en una letra Lupa busca lo más parecido. Además puedes escribir:
 
-## Atajos
+| Escribes | Encuentra |
+| --- | --- |
+| `"pago pendiente"` | la frase exacta |
+| `-borrador` | lo que no contenga esa palabra |
+| `ext:pdf,docx` | por extensión |
+| `tipo:imagen` | por tipo: documento, hoja, presentacion, imagen, codigo... |
+| `nombre:informe` | solo en el nombre |
+| `en:Trabajo` | dentro de una carpeta |
+| `fecha:2026-03` | modificado en marzo; también `hoy`, `ayer`, `semana` |
+| `desde:2025 hasta:2026-06` | entre dos fechas |
+| `tamaño:>10mb` | por tamaño |
+
+## Teclas
 
 | Tecla | Acción |
 | --- | --- |
-| <kbd>Alt</kbd> + <kbd>Espacio</kbd> | Mostrar u ocultar Lupa (se puede cambiar) |
-| <kbd>↑</kbd> / <kbd>↓</kbd> | Moverse por los resultados |
-| <kbd>Enter</kbd> | Abrir el archivo |
-| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Verlo en el Explorador de archivos |
-| <kbd>Esc</kbd> | Borrar la búsqueda u ocultar la ventana |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Moverse por los resultados |
+| <kbd>Intro</kbd> | Abrir el archivo |
+| <kbd>Ctrl</kbd> + <kbd>Intro</kbd> | Verlo en su carpeta |
+| <kbd>Ctrl</kbd> + <kbd>Mayús</kbd> + <kbd>C</kbd> | Copiar la ruta |
+| <kbd>Tab</kbd> | Cambiar de filtro |
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Ajustes |
+| <kbd>F1</kbd> | Ayuda |
+| <kbd>Esc</kbd> | Borrar la búsqueda; otra vez, cerrar la ventana |
+| <kbd>Ctrl</kbd> + <kbd>Q</kbd> | Salir de Lupa |
 
-Añade `ext:pdf` (o cualquier otra extensión) a la búsqueda para filtrar por tipo de archivo.
+## Desde la terminal
 
-La interfaz viene en inglés. Puedes pasarla a español con el botón `EN` / `ES` o desde Ajustes.
+```sh
+lupa search factura luz            # resultados con el trozo donde aparece
+lupa search ext:pdf -0 | xargs -0 ls -l
+lupa search contrato --json
+lupa status                        # cuánto hay indexado y dónde se guarda
+```
+
+`lupa --help` enseña el resto.
 
 ## Limitaciones
 
-- Solo funciona en Windows.
-- El OCR depende de los paquetes de idioma que tengas instalados en Windows.
-- De los PDF escaneados se leen como máximo 30 páginas.
-- Si un PDF ya tiene algo de texto seleccionable, no pasa por OCR, así que las páginas escaneadas que lleve mezcladas no aparecerán en las búsquedas.
-- Por defecto no se lee el contenido de documentos de más de 20 MB ni el texto de imágenes de más de 25 MB. De los archivos muy largos solo se indexan los primeros 500 000 caracteres.
+- El OCR solo lee los idiomas que tengas instalados, en Windows o en Tesseract.
+- De los formatos antiguos `.doc` y `.ppt` solo se busca el nombre.
+- De un PDF escaneado se leen como máximo 100 páginas.
+- Por defecto no se lee el contenido de documentos de más de 50 MB ni de imágenes de más de 25 MB. De cada archivo se indexa el primer millón de caracteres.
 
-## Compilar desde el código
+## Compilar
 
-Necesitas Node.js 20 o superior, Rust estable y las Visual Studio C++ Build Tools.
+Solo hace falta [Rust](https://rustup.rs) 1.89 o posterior y un compilador de C (en Windows, las Visual Studio C++ Build Tools).
 
-```powershell
-npm install
-
-# desarrollo
-npm run tauri dev
-
-# versión final
-npm run build
-cd src-tauri
-cargo build --release --features custom-protocol
-
-# pruebas
-cargo test
+```sh
+cargo test --workspace
+cargo build --release          # queda en target/release
+packaging/linux/install.sh     # en Linux, lo instala
 ```
 
-Está hecho con Rust, Tauri 2, React 19 y SQLite (FTS5).
+`crates/core` es el motor: recorre carpetas, extrae texto e indexa con SQLite. `crates/app` es la ventana, hecha con [iced](https://iced.rs), y la línea de comandos. Con `LUPA_HOME=/una/carpeta` usa ahí sus ajustes y su índice, sin tocar los tuyos.
 
 ## Licencia
 
@@ -108,3 +135,5 @@ Lupa se distribuye bajo la [PolyForm Noncommercial License 1.0.0](./LICENSE).
 - El uso comercial, ya sea dentro de una empresa con ánimo de lucro, en un producto de pago o como parte de un servicio comercial, requiere que te dé una licencia por escrito.
 
 Para pedir una licencia comercial, escríbeme a [iangelromero@outlook.com](mailto:iangelromero@outlook.com).
+
+La letra de la interfaz es [Inter](https://rsms.me/inter/), con licencia SIL Open Font.

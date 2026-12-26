@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/app"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.89"
+authors = ["Angel Romero <iangelromero@outlook.com>"]
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/soyangelromero/lupa"
+
+[workspace.dependencies]
+lupa-core = { path = "crates/core" }
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff", "gif"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+jiff = "1"
+
+[profile.release]
+strip = true
+
+# El renderizado de PDF y la decodificación de imágenes son inservibles sin
+# optimizar, así que las dependencias se optimizan también en desarrollo.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

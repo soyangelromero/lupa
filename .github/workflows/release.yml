@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # La más antigua disponible: el binario sirve en más distribuciones.
+          - os: ubuntu-22.04
+            name: linux
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked
+
+      - name: Empaquetar (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dir=lupa-linux-x64
+          mkdir -p "$dir" out
+          cp target/release/lupa packaging/linux/install.sh packaging/linux/lupa.desktop LICENSE NOTICE "$dir"
+          cp crates/app/assets/icon.svg "$dir/lupa.svg"
+          tar czf "out/$dir.tar.gz" "$dir"
+
+      - name: Empaquetar (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p out
+          cp target/release/lupa.exe out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publicar
+        run: |
+          cd files
+          sha256sum lupa.exe lupa-linux-x64.tar.gz > SHA256SUMS.txt
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "Lupa $TAG" --generate-notes
+          gh release upload "$TAG" lupa.exe lupa-linux-x64.tar.gz SHA256SUMS.txt --clobber
