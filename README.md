@@ -10,7 +10,7 @@ Search your files by name and by what's inside them, on Windows and Linux, witho
 
 [![Latest release](https://img.shields.io/github/v/release/soyangelromero/lupa?style=flat-square)](https://github.com/soyangelromero/lupa/releases/latest)
 [![CI](https://github.com/soyangelromero/lupa/actions/workflows/ci.yml/badge.svg)](https://github.com/soyangelromero/lupa/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-PolyForm_Noncommercial-blue?style=flat-square)](./LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 
 </div>
 
@@ -129,11 +129,6 @@ packaging/linux/install.sh     # on Linux, installs it
 
 Copyright © 2026 Angel Romero ([@soyangelromero](https://github.com/soyangelromero)).
 
-Lupa is released under the [PolyForm Noncommercial License 1.0.0](./LICENSE).
-
-- Noncommercial use is free, including personal use, study, research, testing, modification and redistribution, as long as you keep the notices in [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
-- Commercial use, including inside a for-profit business, in a paid product or as part of a commercial service, requires a written license from me.
-
-For a commercial license, write to [iangelromero@outlook.com](mailto:iangelromero@outlook.com).
+Lupa is released under the [MIT License](./LICENSE): you can use, modify, redistribute and sell it, including commercially, as long as you keep the copyright notice.
 
 The interface typeface is [Inter](https://rsms.me/inter/), under the SIL Open Font License.
