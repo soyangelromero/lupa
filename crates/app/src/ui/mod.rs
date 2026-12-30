@@ -1,5 +1,6 @@
-//! La ventana. El proceso vive aunque la ventana se cierre: se crea al
-//! llamarla y se destruye al terminar, así que en reposo no gasta casi nada.
+//! La ventana. Al cerrarla termina también el proceso, salvo que se haya pedido
+//! seguir en segundo plano; entonces se destruye y se crea otra al llamarla, así
+//! que en reposo no gasta casi nada.
 
 mod clip;
 mod preview;
@@ -7,6 +8,7 @@ mod results;
 mod settings;
 mod style;
 mod typing;
+mod welcome;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +34,14 @@ use crate::platform;
 use crate::theme::{Palette, omarchy_dir};
 
 const WINDOW: Size = Size::new(1060.0, 680.0);
+/// Lo que se deja libre en una pantalla pequeña: barras del escritorio y un
+/// poco de aire.
+const MARGIN: Size = Size::new(16.0, 48.0);
+const SMALLEST: Size = Size::new(480.0, 320.0);
+/// En Linux se abre con tamaño fijo y se suelta en cuanto está en pantalla: así
+/// los gestores de ventanas en mosaico la dejan flotar en el centro sin que haya
+/// que configurar nada, y después se puede agrandar o encoger.
+const BORN_RESIZABLE: bool = cfg!(windows);
 const MAX_RESULTS: usize = 100;
 
 const UI_FONT: Font = Font::with_name("Inter");
@@ -65,32 +75,43 @@ fn post(event: External) {
     }
 }
 
+/// Hay que tener el puesto de instancia única: aquí se escribe en el índice.
 pub fn run(visible: bool, text: Option<String>) -> Result<()> {
     let (sender, receiver) = unbounded();
     let _ = MAILBOX.set(Mailbox { sender, receiver: Mutex::new(Some(receiver)) });
-    // Se escucha antes de abrir el índice: si ya hay otra instancia, se para
-    // aquí sin haber tocado nada.
     ipc::listen(|command| post(External::Command(command)))?;
 
-    let config = Config::load(&paths::config_file());
+    let mut config = Config::load(&paths::config_file());
+    // Quien arranca con la sesión no puede cerrarse con la ventana.
+    config.keep_running |= platform::autostart();
+    let stay = config.keep_running || !visible;
     let lang = Lang::resolve(config.language);
-    let store = Store::open(&paths::index_file())?;
-    let engine = Engine::start(
-        store,
-        config.clone(),
-        std::env::current_exe().ok(),
-        ocr::system_engine(),
-        || {
-            if !INDEX_NOTICE.swap(true, Ordering::Relaxed) {
-                post(External::IndexChanged);
-            }
-        },
-    )?;
-    platform::start(
-        Arc::new(|command| post(External::Command(command))),
-        lang.strings().into(),
-        &config.shortcut,
-    );
+    // Sin índice la ventana se abre igual: es donde se puede contar qué pasa.
+    let mut first_time = false;
+    let engine = Store::open(&paths::index_file()).and_then(|store| {
+        first_time = !Config::exists(&paths::config_file()) && store.counts()?.files == 0;
+        if first_time {
+            // Primero se pregunta: hasta entonces, ni mirar.
+            config.folders.clear();
+        }
+        Engine::start(
+            store,
+            config.clone(),
+            std::env::current_exe().ok(),
+            ocr::system_engine(),
+            || {
+                if !INDEX_NOTICE.swap(true, Ordering::Relaxed) {
+                    post(External::IndexChanged);
+                }
+            },
+        )
+    });
+    if let Err(err) = &engine {
+        tracing::error!("índice: {err:#}");
+    }
+    // En Linux solo pone el icono de la bandeja, y sin segundo plano sobra.
+    let resident = stay || platform::OWNS_SHORTCUT;
+    let shortcut_works = !resident || become_resident(&config, lang);
     let _theme_watch = watch_theme();
 
     let boot = Mutex::new(Some((engine, config, text)));
@@ -101,7 +122,16 @@ pub fn run(visible: bool, text: Option<String>) -> Result<()> {
                 .unwrap_or_else(|p| p.into_inner())
                 .take()
                 .expect("la interfaz arranca una sola vez");
-            App::new(engine, config, visible, text)
+            let mut app = App::new(engine, config, shortcut_works, text);
+            app.stay = stay;
+            app.resident = resident;
+            if first_time {
+                app.screen = Screen::Welcome;
+                app.choices = welcome::choices();
+            }
+            let mode = iced::system::theme().map(Message::SystemMode);
+            let window = if visible { app.show(None) } else { Task::none() };
+            (app, Task::batch([mode, window]))
         },
         App::update,
         App::view,
@@ -115,6 +145,15 @@ pub fn run(visible: bool, text: Option<String>) -> Result<()> {
     .default_font(UI_FONT)
     .run()?;
     Ok(())
+}
+
+/// Pone el icono de la bandeja y el atajo. Devuelve si el atajo funciona.
+fn become_resident(config: &Config, lang: Lang) -> bool {
+    platform::start(
+        Arc::new(|command| post(External::Command(command))),
+        lang.strings().into(),
+        &config.shortcut,
+    )
 }
 
 /// Omarchy cambia el tema sustituyendo archivos dentro de esta carpeta.
@@ -132,6 +171,8 @@ fn watch_theme() -> Option<notify::RecommendedWatcher> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
+    /// Solo la primera vez, para elegir las carpetas.
+    Welcome,
     Search,
     Settings,
     Help,
@@ -197,14 +238,40 @@ struct Loaded {
     exists: bool,
 }
 
+/// Cómo se reparte la ventana según lo que mida.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// Resultados a la izquierda y vista previa a la derecha.
+    Wide,
+    /// Una encima de otra.
+    Tall,
+    /// Solo los resultados: con el teclado se hace todo lo demás.
+    Small,
+}
+
+impl Shape {
+    fn of(size: Size) -> Shape {
+        match size {
+            Size { width: 760.0.., .. } => Shape::Wide,
+            Size { height: 600.0.., .. } => Shape::Tall,
+            _ => Shape::Small,
+        }
+    }
+}
+
 struct App {
     engine: Option<Engine>,
+    /// Por qué no hay motor, si no lo hay.
+    problem: Option<anyhow::Error>,
     config: Config,
     lang: Lang,
     palette: Palette,
     system_mode: theme::Mode,
 
     window: Option<window::Id>,
+    size: Size,
+    /// La medida con la que se abre.
+    asked: Size,
     screen: Screen,
     input: String,
     filter: Filter,
@@ -213,6 +280,8 @@ struct App {
     searched: bool,
     /// Numera las búsquedas: una respuesta atrasada no pisa a la última.
     search_seq: u64,
+    /// Cómo estaba el índice al lanzar la última búsqueda.
+    searched_revision: u64,
     selected: usize,
     scroll: f32,
     list_height: f32,
@@ -224,10 +293,21 @@ struct App {
     notice: Option<(&'static str, u64)>,
     notice_seq: u64,
     picking_folder: bool,
+    /// Lo que se ofrece en la bienvenida.
+    choices: Vec<welcome::Choice>,
+    /// Cerrar la ventana no cierra Lupa.
+    stay: bool,
+    /// Ya tiene icono en la bandeja y, donde toca, atajo.
+    resident: bool,
+    /// Archivos que se están abriendo: hasta que acaben no se puede salir.
+    launching: usize,
 
     excluded_input: String,
     shortcut_input: String,
+    /// Lo escrito en los ajustes vale.
     shortcut_ok: bool,
+    /// Hay un atajo registrado, sea o no el escrito.
+    shortcut_works: bool,
     autostart: bool,
 }
 
@@ -239,10 +319,16 @@ enum Message {
 
     Opened(window::Id),
     Closed(window::Id),
+    Resized(window::Id, Size),
+    /// Preguntar cuánto mide la pantalla; el número, los intentos que quedan.
+    Fit(window::Id, u8),
+    Monitor(window::Id, u8, Option<Size>),
     ReleaseMemory,
+    Launched,
     Unfocused(window::Id),
     Key(Action),
     Drag,
+    DragEdge(window::Direction),
 
     Input(String),
     SetFilter(Filter),
@@ -264,7 +350,10 @@ enum Message {
     AddFolder,
     FolderPicked(Option<PathBuf>),
     RemoveFolder(PathBuf),
+    Choose(usize, bool),
+    Begin,
     SetOcr(bool),
+    DetectOcr,
     SetHidden(bool),
     SetGitignore(bool),
     ExcludedInput(String),
@@ -273,6 +362,7 @@ enum Message {
     SetAppearance(Appearance),
     SetAutostart(bool),
     SetHideOnBlur(bool),
+    SetKeepRunning(bool),
     ShortcutInput(String),
     SaveShortcut,
     Refresh,
@@ -307,43 +397,59 @@ fn preview_id() -> iced::widget::Id {
     iced::widget::Id::new("vista")
 }
 
+/// Los ajustes o la ayuda.
+fn page_id() -> iced::widget::Id {
+    iced::widget::Id::new("pagina")
+}
+
 impl App {
     fn new(
-        engine: Engine,
+        engine: Result<Engine>,
         config: Config,
-        visible: bool,
+        shortcut_works: bool,
         text: Option<String>,
-    ) -> (App, Task<Message>) {
-        let mut app = App {
+    ) -> App {
+        let (engine, problem) = match engine {
+            Ok(engine) => (Some(engine), None),
+            Err(err) => (None, Some(err)),
+        };
+        let size = remembered(&config);
+        App {
             lang: Lang::resolve(config.language),
             palette: Palette::resolve(config.appearance, theme::Mode::None),
             system_mode: theme::Mode::None,
             window: None,
+            size,
+            asked: size,
             screen: Screen::Search,
             input: text.unwrap_or_default(),
             filter: Filter::All,
             results: Results::default(),
             searched: false,
             search_seq: 0,
+            searched_revision: 0,
             selected: 0,
             scroll: 0.0,
             list_height: 500.0,
             preview: None,
             preview_seq: 0,
-            status: engine.status(),
+            status: engine.as_ref().map(Engine::status).unwrap_or_default(),
             notice: None,
             notice_seq: 0,
             picking_folder: false,
+            choices: Vec::new(),
+            stay: true,
+            resident: true,
+            launching: 0,
             excluded_input: config.excluded_dirs.join(", "),
             shortcut_input: config.shortcut.clone(),
-            shortcut_ok: true,
+            shortcut_ok: shortcut_works,
+            shortcut_works,
             autostart: platform::autostart(),
-            engine: Some(engine),
+            engine,
+            problem,
             config,
-        };
-        let mode = iced::system::theme().map(Message::SystemMode);
-        let window = if visible { app.show(None) } else { Task::none() };
-        (app, Task::batch([mode, window]))
+        }
     }
 
     fn s(&self) -> &'static Strings {
@@ -368,18 +474,20 @@ impl App {
         match message {
             Message::External(External::Command(command)) => return self.command(command),
             Message::External(External::IndexChanged) => {
-                // Mientras se indexa llegan cientos por segundo; con refrescar
-                // unas pocas veces basta.
-                return after(Duration::from_millis(350), Message::IndexSettled);
+                // Mientras se indexa llegan cientos por segundo, y repintar sin
+                // parar también cuesta: con mucho por leer se va más despacio.
+                let left = self.status.counts.pending_text + self.status.counts.pending_ocr;
+                let pause = if left > 50 { 1500 } else { 350 };
+                return after(Duration::from_millis(pause), Message::IndexSettled);
             }
             Message::IndexSettled => {
                 INDEX_NOTICE.store(false, Ordering::Relaxed);
                 if self.window.is_none() {
                     return Task::none();
                 }
-                let before = self.status.counts;
                 self.refresh_status();
-                if self.screen == Screen::Search && before != self.status.counts {
+                // No basta con los recuentos: un cambio de nombre no los mueve.
+                if self.screen == Screen::Search && self.revision() != self.searched_revision {
                     return self.search();
                 }
             }
@@ -390,15 +498,65 @@ impl App {
             }
 
             Message::Opened(id) => {
+                // Con el tamaño fijo, winit iguala también el mínimo y el máximo.
+                let free = if BORN_RESIZABLE {
+                    Task::none()
+                } else {
+                    Task::batch([
+                        window::set_resizable(id, true),
+                        window::set_min_size(id, Some(SMALLEST)),
+                        window::set_max_size(id, None),
+                    ])
+                };
                 return Task::batch([
+                    free,
                     window::gain_focus(id),
                     operation::focus(search_id()),
                     operation::select_all(search_id()),
+                    self.fit(),
                 ]);
+            }
+            Message::Resized(id, size) => {
+                if self.window == Some(id) {
+                    self.size = size;
+                }
+            }
+            Message::Monitor(id, _, Some(monitor)) if self.window == Some(id) => {
+                if BORN_RESIZABLE {
+                    let size = fitting(self.size, monitor);
+                    if size != self.size {
+                        return window::resize(id, size);
+                    }
+                    return Task::none();
+                }
+                let size = fitting(remembered(&self.config), monitor);
+                let asked = std::mem::replace(&mut self.asked, size);
+                // Lo que mida lo decide el gestor de ventanas; solo se corrige
+                // si no cabe y no es ya lo que se pidió.
+                let too_big = self.size.width > monitor.width || self.size.height > monitor.height;
+                if too_big && asked != size {
+                    // Se abre otra vez: en Wayland, `window::resize` no avisa a
+                    // iced del cambio y el contenido queda aplastado.
+                    return Task::batch([window::close(id), self.open_window()]);
+                }
+            }
+            // Wayland no dice en qué pantalla está hasta haberla dibujado.
+            Message::Monitor(id, tries @ 1.., None) if self.window == Some(id) => {
+                return after(Duration::from_millis(50), Message::Fit(id, tries - 1));
+            }
+            Message::Monitor(..) => {}
+            Message::Fit(id, tries) => {
+                if self.window == Some(id) {
+                    return window::monitor_size(id)
+                        .map(move |size| Message::Monitor(id, tries, size));
+                }
             }
             Message::Closed(id) => {
                 if self.window == Some(id) {
                     self.forget_window();
+                }
+                if self.may_leave() {
+                    return self.quit();
                 }
                 // Un poco después, cuando ya se han soltado la ventana y sus
                 // imágenes.
@@ -409,6 +567,12 @@ impl App {
                     platform::release_memory();
                 }
             }
+            Message::Launched => {
+                self.launching -= 1;
+                if self.may_leave() {
+                    return self.quit();
+                }
+            }
             Message::Unfocused(id) => {
                 if self.window == Some(id) && self.config.hide_on_blur && !self.picking_folder {
                     return self.hide();
@@ -417,6 +581,11 @@ impl App {
             Message::Drag => {
                 if let Some(id) = self.window {
                     return window::drag(id);
+                }
+            }
+            Message::DragEdge(direction) => {
+                if let Some(id) = self.window {
+                    return window::drag_resize(id, direction);
                 }
             }
             Message::Key(action) => return self.key(action),
@@ -469,9 +638,10 @@ impl App {
                 {
                     let (store, query) = (engine.store().clone(), self.results.query.clone());
                     let id = hit.id;
-                    return blocking(move || load_preview(&store, &hit, &query), move |loaded| {
-                        Message::PreviewReady(seq, id, Box::new(loaded))
-                    });
+                    return blocking(
+                        move || load_preview(&store, &hit, &query),
+                        move |loaded| Message::PreviewReady(seq, id, Box::new(loaded)),
+                    );
                 }
             }
             Message::PreviewReady(seq, id, loaded) => {
@@ -479,10 +649,7 @@ impl App {
                     let same = self.preview.as_ref().is_some_and(|(old, _)| *old == id);
                     self.preview = Some((id, *loaded));
                     if !same {
-                        return operation::snap_to(
-                            preview_id(),
-                            scrollable::RelativeOffset::START,
-                        );
+                        return operation::snap_to(preview_id(), scrollable::RelativeOffset::START);
                     }
                 }
             }
@@ -490,7 +657,7 @@ impl App {
             Message::Open => return self.open(),
             Message::Reveal => return self.reveal(),
             Message::CopyPath => {
-                if let Some(path) = self.hit().map(|h| h.path.clone()) {
+                if let Some(path) = self.hit().map(|h| paths::shown(&h.path)) {
                     return self.copy(path);
                 }
             }
@@ -527,13 +694,24 @@ impl App {
             }
             Message::FolderPicked(folder) => {
                 self.picking_folder = false;
-                if let Some(folder) = folder
+                if self.screen == Screen::Welcome {
+                    if let Some(folder) = folder {
+                        welcome::add(&mut self.choices, folder);
+                        return operation::snap_to(page_id(), scrollable::RelativeOffset::END);
+                    }
+                } else if let Some(folder) = folder
                     && !self.config.folders.contains(&folder)
                 {
                     self.config.folders.push(folder);
                     self.apply_config();
                 }
             }
+            Message::Choose(index, on) => {
+                if let Some((_, chosen)) = self.choices.get_mut(index) {
+                    *chosen = on;
+                }
+            }
+            Message::Begin => return self.begin(),
             Message::RemoveFolder(folder) => {
                 self.config.folders.retain(|f| *f != folder);
                 self.apply_config();
@@ -576,6 +754,25 @@ impl App {
                     tracing::warn!("arranque con la sesión: {err:#}");
                 }
                 self.autostart = platform::autostart();
+                if self.autostart {
+                    return self.update(Message::SetKeepRunning(true));
+                }
+            }
+            Message::SetKeepRunning(on) => {
+                self.config.keep_running = on;
+                self.stay = on;
+                self.apply_config();
+                if on && !self.resident {
+                    self.resident = true;
+                    // Aparte: hablar con la bandeja puede tardar, y aquí no hay
+                    // atajo del que saber si funciona.
+                    let (config, lang) = (self.config.clone(), self.lang);
+                    std::thread::spawn(move || become_resident(&config, lang));
+                }
+                // Arrancar con la sesión solo tiene sentido si se queda.
+                if !on && self.autostart {
+                    return self.update(Message::SetAutostart(false));
+                }
             }
             Message::SetHideOnBlur(on) => {
                 self.config.hide_on_blur = on;
@@ -588,8 +785,14 @@ impl App {
             Message::SaveShortcut => {
                 self.shortcut_ok = platform::set_shortcut(self.shortcut_input.trim());
                 if self.shortcut_ok {
+                    self.shortcut_works = true;
                     self.config.shortcut = self.shortcut_input.trim().to_owned();
                     self.apply_config();
+                }
+            }
+            Message::DetectOcr => {
+                if let Some(engine) = &self.engine {
+                    engine.detect_ocr();
                 }
             }
             Message::Refresh => {
@@ -630,6 +833,8 @@ impl App {
         match action {
             Action::Close => return self.hide(),
             Action::Quit => return self.quit(),
+            Action::Open if self.screen == Screen::Welcome => return self.begin(),
+            Action::Back if self.screen == Screen::Welcome => return self.hide(),
             Action::Settings => return self.go(Screen::Settings),
             Action::Help => return self.go(Screen::Help),
             Action::Back if self.screen != Screen::Search => return self.go(Screen::Search),
@@ -637,6 +842,11 @@ impl App {
                 return self.update(Message::Input(String::new()));
             }
             Action::Back => return self.hide(),
+            // En los ajustes y la ayuda, las mismas teclas desplazan la página.
+            Action::Move(by) if self.screen != Screen::Search => {
+                let offset = scrollable::AbsoluteOffset { x: 0.0, y: by as f32 * 45.0 };
+                return operation::scroll_by(page_id(), offset);
+            }
             _ if self.screen != Screen::Search => return Task::none(),
             _ => {}
         }
@@ -653,14 +863,29 @@ impl App {
     }
 
     fn go(&mut self, screen: Screen) -> Task<Message> {
+        // Sin carpetas elegidas no hay nada más que hacer.
+        if self.screen == Screen::Welcome {
+            return Task::none();
+        }
         // La misma tecla que abre los ajustes los cierra.
         self.screen = if self.screen == screen { Screen::Search } else { screen };
         self.refresh_status();
+        // La pantalla pudo cambiar con la ventana abierta.
         if self.screen == Screen::Search {
-            Task::batch([self.search(), operation::focus(search_id())])
+            Task::batch([self.fit(), self.search(), operation::focus(search_id())])
         } else {
-            Task::none()
+            self.fit()
         }
+    }
+
+    /// Pregunta cuánto mide la pantalla, para que la ventana quepa. Antes de
+    /// abrirla no se puede saber.
+    fn fit(&self) -> Task<Message> {
+        self.window.map_or_else(Task::none, |id| Task::done(Message::Fit(id, 10)))
+    }
+
+    fn revision(&self) -> u64 {
+        self.engine.as_ref().map_or(0, |engine| engine.store().revision())
     }
 
     fn show(&mut self, text: Option<String>) -> Task<Message> {
@@ -669,9 +894,12 @@ impl App {
             self.filter = Filter::All;
             self.selected = 0;
         }
-        self.screen = Screen::Search;
+        if self.screen != Screen::Welcome {
+            self.screen = Screen::Search;
+        }
         if let Some(id) = self.window {
             return Task::batch([
+                self.fit(),
                 self.search(),
                 window::gain_focus(id),
                 operation::focus(search_id()),
@@ -679,9 +907,14 @@ impl App {
         }
         self.reload_theme();
         self.refresh_status();
-        let (id, open) = window::open(window_settings());
+        Task::batch([self.open_window(), self.search()])
+    }
+
+    fn open_window(&mut self) -> Task<Message> {
+        self.size = self.asked;
+        let (id, open) = window::open(window_settings(self.asked));
         self.window = Some(id);
-        Task::batch([open.map(Message::Opened), self.search()])
+        open.map(Message::Opened)
     }
 
     fn hide(&mut self) -> Task<Message> {
@@ -696,6 +929,7 @@ impl App {
 
     /// Suelta todo lo que solo hace falta con la ventana abierta.
     fn forget_window(&mut self) {
+        self.remember_size();
         self.window = None;
         self.preview = None;
         self.preview_seq += 1;
@@ -707,7 +941,30 @@ impl App {
         self.notice = None;
     }
 
+    /// La próxima vez se abre como la dejó el usuario.
+    fn remember_size(&mut self) {
+        let now = self.size;
+        let changed = (now.width - self.asked.width).abs() >= 1.0
+            || (now.height - self.asked.height).abs() >= 1.0;
+        // En la bienvenida aún no hay ajustes que guardar.
+        if !changed || self.window.is_none() || self.screen == Screen::Welcome {
+            return;
+        }
+        self.asked = now;
+        self.config.window = Some([now.width.round() as u32, now.height.round() as u32]);
+        if let Err(err) = self.config.save(&paths::config_file()) {
+            tracing::warn!("no se pudo guardar el tamaño de la ventana: {err:#}");
+        }
+    }
+
+    /// Ya no hay ventana ni nada a medias, y nadie pidió seguir.
+    fn may_leave(&self) -> bool {
+        !self.stay && self.window.is_none() && self.launching == 0
+    }
+
     fn quit(&mut self) -> Task<Message> {
+        self.remember_size();
+        platform::keep_clipboard();
         // Al soltar el motor se devuelve a la cola lo que estuviera a medias.
         self.engine = None;
         iced::exit()
@@ -738,6 +995,7 @@ impl App {
     }
 
     fn search(&mut self) -> Task<Message> {
+        self.searched_revision = self.revision();
         let Some(engine) = &self.engine else { return Task::none() };
         self.search_seq += 1;
         let seq = self.search_seq;
@@ -804,18 +1062,20 @@ impl App {
         let (Some(hit), Some(engine)) = (self.hit().cloned(), &self.engine) else {
             return Task::none();
         };
-        if !Path::new(&hit.path).exists() {
+        let file = hit.file();
+        if !file.exists() {
             return self.notify(self.s().gone);
         }
         let store = engine.store().clone();
         // En otro hilo: con el disco ocupado no debe congelarse la ventana.
-        std::thread::spawn(move || {
-            if let Err(err) = action(Path::new(&hit.path)) {
-                tracing::warn!("{}: {err:#}", hit.path);
+        let work = move || {
+            if let Err(err) = action(&file) {
+                tracing::warn!("{}: {err:#}", file.display());
             }
             let _ = store.record_open(&hit.path, jiff::Timestamp::now().as_second());
-        });
-        self.hide()
+        };
+        self.launching += 1;
+        Task::batch([blocking(work, |()| Message::Launched), self.hide()])
     }
 
     fn copy(&mut self, text: String) -> Task<Message> {
@@ -837,25 +1097,56 @@ impl App {
     fn view(&self, _window: window::Id) -> Element<'_, Message> {
         let p = self.palette;
         let body = match self.screen {
+            Screen::Welcome => column![self.welcome_page()],
             Screen::Search => column![
                 self.search_bar(),
                 self.filters(),
                 style::line(p),
-                row![
-                    container(self.result_list()).width(430),
-                    style::column_line(p),
-                    container(self.preview_pane()).width(Length::Fill),
-                ]
-                .height(Length::Fill),
+                self.results_and_preview(),
                 style::line(p),
                 self.footer(),
             ],
             Screen::Settings => column![self.settings_page()],
             Screen::Help => column![self.help_page()],
         };
+        let body = style::with_edges(body.into());
         // El fondo lo pone el tema. Pintarlo aquí otra vez haría lenta la ventana:
         // sin GPU, un rectángulo de ese tamaño cuesta más que todo lo demás.
-        if draws_own_border() { style::framed(p, body.into()) } else { body.into() }
+        if draws_own_border() { style::framed(p, body) } else { body }
+    }
+}
+
+impl App {
+    fn shape(&self) -> Shape {
+        Shape::of(self.size)
+    }
+
+    fn list_width(&self) -> f32 {
+        match self.shape() {
+            Shape::Wide => (self.size.width * 0.42).min(430.0),
+            _ => self.size.width,
+        }
+    }
+
+    fn results_and_preview(&self) -> Element<'_, Message> {
+        let p = self.palette;
+        match self.shape() {
+            Shape::Wide => row![
+                container(self.result_list()).width(self.list_width()),
+                style::column_line(p),
+                container(self.preview_pane()).width(Length::Fill),
+            ]
+            .height(Length::Fill)
+            .into(),
+            Shape::Tall => column![
+                container(self.result_list()).height(Length::FillPortion(2)),
+                style::line(p),
+                container(self.preview_pane()).height(Length::FillPortion(3)),
+            ]
+            .height(Length::Fill)
+            .into(),
+            Shape::Small => container(self.result_list()).height(Length::Fill).into(),
+        }
     }
 }
 
@@ -872,7 +1163,25 @@ pub(crate) fn toggle_command() -> String {
     if in_path { "lupa toggle".into() } else { format!("{} toggle", exe.display()) }
 }
 
-fn window_settings() -> window::Settings {
+/// `size`, recortado a lo que cabe en la pantalla.
+fn fitting(size: Size, monitor: Size) -> Size {
+    let cut = |side: f32, screen: f32, margin: f32| {
+        if screen > margin { side.min(screen - margin) } else { side }
+    };
+    Size::new(
+        cut(size.width, monitor.width, MARGIN.width),
+        cut(size.height, monitor.height, MARGIN.height),
+    )
+}
+
+/// Lo que medía la ventana la última vez.
+fn remembered(config: &Config) -> Size {
+    config.window.map_or(WINDOW, |[width, height]| {
+        Size::new((width as f32).max(SMALLEST.width), (height as f32).max(SMALLEST.height))
+    })
+}
+
+fn window_settings(size: Size) -> window::Settings {
     let icon = ::image::load_from_memory(include_bytes!("../../assets/icon-128.png"))
         .ok()
         .map(::image::DynamicImage::into_rgba8)
@@ -882,11 +1191,10 @@ fn window_settings() -> window::Settings {
         });
     #[allow(unused_mut)]
     let mut settings = window::Settings {
-        size: WINDOW,
+        size,
+        min_size: BORN_RESIZABLE.then_some(SMALLEST),
         position: window::Position::Centered,
-        // De tamaño fijo, los gestores de ventanas en mosaico la dejan flotar
-        // en el centro sin que haya que configurar nada.
-        resizable: false,
+        resizable: BORN_RESIZABLE,
         decorations: false,
         icon,
         ..Default::default()
@@ -904,13 +1212,12 @@ fn window_settings() -> window::Settings {
     settings
 }
 
-fn translate(
-    event: iced::Event,
-    _status: iced::event::Status,
-    id: window::Id,
-) -> Option<Message> {
+fn translate(event: iced::Event, _status: iced::event::Status, id: window::Id) -> Option<Message> {
     match event {
         iced::Event::Window(window::Event::Unfocused) => Some(Message::Unfocused(id)),
+        iced::Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
+            Some(Message::Resized(id, size))
+        }
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             shortcut(&key, modifiers).map(Message::Key)
         }
@@ -964,7 +1271,8 @@ fn blocking<T: Send + 'static>(
 
 fn load_preview(store: &Store, hit: &Hit, query: &Query) -> Loaded {
     let text = lupa_core::preview::load(store, hit.id, query).unwrap_or_default();
-    let path = Path::new(&hit.path);
+    let file = hit.file();
+    let path = file.as_path();
     let picture = match classify(&hit.ext).1 {
         Reader::Ocr => ocr::open_image(path).ok(),
         Reader::Pdf => {
@@ -995,7 +1303,8 @@ impl App {
             .size(21)
             .padding(0)
             .style(move |_, _| style::bare_input(p));
-        let bar = row![style::lens(p, 22.0), typing::typing(input)].spacing(14).align_y(iced::Center);
+        let bar =
+            row![style::lens(p, 22.0), typing::typing(input)].spacing(14).align_y(iced::Center);
         // La barra hace de asa para mover la ventana.
         iced::widget::mouse_area(container(bar).padding([18, 20]).width(Length::Fill))
             .on_press(Message::Drag)
@@ -1009,6 +1318,36 @@ impl App {
                 .on_press(Message::SetFilter(filter))
                 .into()
         });
-        container(row(tabs).spacing(2)).padding(iced::Padding::from([0, 12])).into()
+        container(row(tabs).spacing(2).wrap()).padding(iced::Padding::from([0, 12])).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_fits_the_screen() {
+        assert_eq!(fitting(WINDOW, Size::new(1920.0, 1080.0)), WINDOW);
+        assert_eq!(fitting(WINDOW, Size::new(640.0, 400.0)), Size::new(624.0, 352.0));
+        assert_eq!(fitting(WINDOW, Size::new(0.0, 0.0)), WINDOW, "pantalla sin medida");
+    }
+
+    #[test]
+    fn the_window_opens_as_it_was_left() {
+        let mut config = Config::default();
+        assert_eq!(remembered(&config), WINDOW);
+        config.window = Some([700, 500]);
+        assert_eq!(remembered(&config), Size::new(700.0, 500.0));
+        config.window = Some([1, 1]);
+        assert_eq!(remembered(&config), SMALLEST);
+    }
+
+    #[test]
+    fn the_layout_follows_the_window() {
+        assert_eq!(Shape::of(WINDOW), Shape::Wide);
+        assert_eq!(Shape::of(Size::new(784.0, 552.0)), Shape::Wide);
+        assert_eq!(Shape::of(Size::new(600.0, 900.0)), Shape::Tall);
+        assert_eq!(Shape::of(Size::new(624.0, 352.0)), Shape::Small);
     }
 }

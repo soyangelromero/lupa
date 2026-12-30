@@ -63,7 +63,9 @@ En Omarchy, Lupa usa los colores de tu tema y cambia con él.
 | PNG, JPG, WebP, BMP, TIFF, GIF | El texto que reconoce el OCR |
 | Todo lo demás | Nombre, carpeta, tamaño y fecha |
 
-De entrada busca en Documentos, Escritorio, Descargas e Imágenes, y recoge los cambios sobre la marcha. Se salta `node_modules`, `.git` y parecidos, y lo que ignore tu `.gitignore`. Todo eso se cambia en Ajustes.
+La primera vez pregunta en qué carpetas buscar; vienen marcadas Documentos, Escritorio, Descargas e Imágenes. Mientras está abierta recoge los cambios sobre la marcha. Se salta `node_modules`, `.git` y parecidos, y lo que ignore tu `.gitignore`. Todo eso se cambia en Ajustes.
+
+Lee poco a poco, descansando tanto como trabaja, y deja las imágenes para cuando el equipo está tranquilo. En Linux, cerrar la ventana cierra Lupa y la próxima vez sigue por donde iba; para que siga leyendo con la ventana cerrada, activa «Seguir en segundo plano al cerrar» en Ajustes. En Windows viene activado, porque el atajo lo necesita.
 
 ## Afinar la búsqueda
 
@@ -131,4 +133,4 @@ Copyright © 2026 Angel Romero ([@soyangelromero](https://github.com/soyangelrom
 
 Lupa se distribuye bajo la [licencia MIT](./LICENSE): puedes usarla, modificarla, redistribuirla y venderla, también con fines comerciales, siempre que conserves el aviso de copyright.
 
-La letra de la interfaz es [Inter](https://rsms.me/inter/), con licencia SIL Open Font.
+La letra de la interfaz es [Inter](https://rsms.me/inter/), con licencia SIL Open Font. `lupa licenses` enseña los textos completos.

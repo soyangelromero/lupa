@@ -1,6 +1,7 @@
 //! Búsqueda y orden de los resultados.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -8,16 +9,22 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
 use crate::kind::Kind;
+use crate::paths;
 use crate::query::{Query, Term, fts_term};
 use crate::store::{State, Store};
 use crate::text::{Segment, edit_distance, find_hits, fold};
 
-/// Candidatos que se puntúan a fondo por cada vía de búsqueda.
+/// Candidatos que se puntúan a fondo por cada vía de búsqueda. Más, si se piden
+/// más resultados.
 const CANDIDATES: usize = 400;
+
+/// Fichas por consulta: con miles de resultados, el SQL no crece sin fin.
+const CHUNK: usize = 5000;
 
 #[derive(Debug, Clone)]
 pub struct Hit {
     pub id: i64,
+    /// Como la escribe [`paths::to_text`]: así se guarda en el historial.
     pub path: String,
     pub dir: String,
     pub name: String,
@@ -28,6 +35,13 @@ pub struct Hit {
     pub state: State,
     /// Fragmento del contenido, si la coincidencia está dentro.
     pub snippet: Vec<Segment>,
+}
+
+impl Hit {
+    /// La ruta de verdad, para abrir el archivo.
+    pub fn file(&self) -> PathBuf {
+        paths::from_text(&self.path)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -42,6 +56,11 @@ pub struct Results {
 
 pub fn search(store: &Store, query: &Query, limit: usize) -> Result<Results> {
     let started = Instant::now();
+    // SQLite cuenta con signo.
+    let limit = limit.min(i64::MAX as usize);
+    if limit == 0 {
+        return Ok(Results { query: query.clone(), ..Results::default() });
+    }
     let conn = store.read()?;
     let now = jiff::Timestamp::now().as_second();
 
@@ -53,9 +72,8 @@ pub fn search(store: &Store, query: &Query, limit: usize) -> Result<Results> {
     {
         let retry = run(&conn, &fixed, limit, now)?;
         if !retry.is_empty() {
-            corrected = Some(
-                fixed.terms.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" "),
-            );
+            corrected =
+                Some(fixed.terms.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" "));
             hits = retry;
             used = fixed;
         }
@@ -74,16 +92,18 @@ fn run(conn: &Connection, query: &Query, limit: usize, now: i64) -> Result<Vec<H
 
     let mut relevance: HashMap<i64, f64> = HashMap::new();
     let (filters, params) = filters(query);
+    let candidates = limit.max(CANDIDATES);
 
     {
         let sql = format!(
             "SELECT f.id, bm25(fts, 8.0, 2.0, 1.0) AS rank
              FROM fts JOIN files f ON f.id = fts.rowid
-             WHERE fts MATCH ? {filters} ORDER BY rank LIMIT {CANDIDATES}"
+             WHERE fts MATCH ? {filters} ORDER BY rank LIMIT {candidates}"
         );
         let mut stmt = conn.prepare_cached(&sql)?;
         let args = std::iter::once(Value::Text(expr)).chain(params.iter().cloned());
-        let rows = stmt.query_map(params_from_iter(args), |r| Ok((r.get(0)?, -r.get::<_, f64>(1)?)))?;
+        let rows =
+            stmt.query_map(params_from_iter(args), |r| Ok((r.get(0)?, -r.get::<_, f64>(1)?)))?;
         for row in rows {
             let (id, rank) = row?;
             relevance.insert(id, rank);
@@ -97,7 +117,7 @@ fn run(conn: &Connection, query: &Query, limit: usize, now: i64) -> Result<Vec<H
     if let Some(expr) = name_fragments(query) {
         let sql = format!(
             "SELECT f.id FROM names JOIN files f ON f.id = names.rowid
-             WHERE names MATCH ? {filters} ORDER BY f.mtime DESC LIMIT {CANDIDATES}"
+             WHERE names MATCH ? {filters} ORDER BY f.mtime DESC LIMIT {candidates}"
         );
         let mut stmt = conn.prepare_cached(&sql)?;
         let args = std::iter::once(Value::Text(expr)).chain(params.iter().cloned());
@@ -135,7 +155,7 @@ fn run(conn: &Connection, query: &Query, limit: usize, now: i64) -> Result<Vec<H
 fn browse(conn: &Connection, query: &Query, limit: usize) -> Result<Vec<Hit>> {
     let (mut filters, mut params) = filters(query);
     for term in query.terms.iter().chain(&query.name_terms) {
-        filters.push_str(" AND instr(lower(f.name), ?)");
+        filters.push_str(" AND name_has(f.name, ?)");
         params.push(Value::Text(term.text.clone()));
     }
     let sql = format!(
@@ -156,6 +176,14 @@ fn browse(conn: &Connection, query: &Query, limit: usize) -> Result<Vec<Hit>> {
 type Opens = Option<(i64, i64)>;
 
 fn load(conn: &Connection, ids: &[i64]) -> Result<Vec<(Hit, Opens)>> {
+    let mut out = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(CHUNK) {
+        load_chunk(conn, chunk, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn load_chunk(conn: &Connection, ids: &[i64], out: &mut Vec<(Hit, Opens)>) -> Result<()> {
     let sql = format!(
         "SELECT f.id, f.path, f.dir, f.name, f.ext, f.kind, f.size, f.mtime, f.state,
                 o.count, o.last
@@ -181,7 +209,10 @@ fn load(conn: &Connection, ids: &[i64]) -> Result<Vec<(Hit, Opens)>> {
             opens,
         ))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(())
 }
 
 fn id_list(ids: &[i64]) -> String {
@@ -210,6 +241,12 @@ fn filters(query: &Query) -> (String, Vec<Value>) {
     if let Some(expr) = query.fts_excluded() {
         sql.push_str(" AND f.id NOT IN (SELECT rowid FROM fts WHERE fts MATCH ?)");
         params.push(Value::Text(expr));
+    }
+    // Las palabras las comprueba el índice; una letra suelta, solo esto. Tiene
+    // que ir aquí: después de cortar en `candidates` ya sería tarde.
+    for letter in query.name_terms.iter().filter(|t| t.is_letter()) {
+        sql.push_str(" AND name_has(f.name, ?)");
+        params.push(Value::Text(letter.text.clone()));
     }
     for (column, bound) in [
         ("f.mtime >= ?", query.after),
@@ -294,19 +331,21 @@ fn attach_snippets(conn: &Connection, query: &Query, hits: &mut [Hit]) -> Result
     if expr.is_empty() {
         return Ok(());
     }
-    let ids: Vec<i64> = hits.iter().map(|h| h.id).collect();
-    let mut stmt = conn.prepare(&format!(
-        "SELECT rowid, snippet(fts, 2, char(2), char(3), '…', 20) FROM fts
-         WHERE fts MATCH ? AND rowid IN ({})",
-        id_list(&ids)
-    ))?;
-    let mut found: HashMap<i64, String> = stmt
-        .query_map([expr], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for hit in hits {
-        // Sin marca dentro es solo el principio del texto: no aporta nada.
-        if let Some(raw) = found.remove(&hit.id).filter(|s| s.contains(OPEN)) {
-            hit.snippet = parse_snippet(&raw);
+    for hits in hits.chunks_mut(CHUNK) {
+        let ids: Vec<i64> = hits.iter().map(|h| h.id).collect();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT rowid, snippet(fts, 2, char(2), char(3), '…', 20) FROM fts
+             WHERE fts MATCH ? AND rowid IN ({})",
+            id_list(&ids)
+        ))?;
+        let mut found: HashMap<i64, String> = stmt
+            .query_map([&expr], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for hit in hits {
+            // Sin marca dentro es solo el principio del texto: no aporta nada.
+            if let Some(raw) = found.remove(&hit.id).filter(|s| s.contains(OPEN)) {
+                hit.snippet = parse_snippet(&raw);
+            }
         }
     }
     Ok(())
@@ -354,9 +393,8 @@ fn correct(conn: &Connection, query: &Query) -> Result<Option<Query>> {
             continue;
         }
         let max = if word.len() <= 6 { 1 } else { 2 };
-        let mut stmt = conn.prepare_cached(
-            "SELECT term, doc FROM vocab WHERE length(term) BETWEEN ?1 AND ?2",
-        )?;
+        let mut stmt = conn
+            .prepare_cached("SELECT term, doc FROM vocab WHERE length(term) BETWEEN ?1 AND ?2")?;
         let mut rows = stmt.query([(word.len() - max) as i64, (word.len() + max) as i64])?;
         let mut best: Option<(usize, i64, String)> = None;
         while let Some(row) = rows.next()? {
@@ -390,8 +428,8 @@ mod tests {
     fn add_file(store: &Store, file: NewFile, body: &str) {
         let path = file.path.clone();
         store.upsert(&[file]).unwrap();
-        let id = store.known(&path).unwrap().unwrap().id;
-        store.finish(id, State::Text, Some(body)).unwrap();
+        let key = store.known(&path).unwrap().unwrap().key;
+        store.finish(key, State::Text, Some(body)).unwrap();
     }
 
     fn find(store: &Store, raw: &str) -> Vec<String> {
@@ -441,6 +479,60 @@ mod tests {
         // A medio escribir la segunda palabra no desaparece lo encontrado.
         assert_eq!(find(&store, "zeta x"), ["Plan.txt"]);
         assert_eq!(find(&store, "\"b\""), ["otro.md"]);
+    }
+
+    /// Muchos archivos que solo coinciden por dentro, de una vez.
+    fn crowd(store: &Store, count: usize) {
+        let files: Vec<NewFile> =
+            (0..count).map(|i| file(&format!("/r/a{i}.txt"), State::Text)).collect();
+        store.upsert(&files).unwrap();
+        store.write(|tx| Ok(tx.execute("UPDATE docs SET body = 'comun'", [])?)).unwrap();
+    }
+
+    #[test]
+    fn a_letter_in_the_name_filter_always_counts() {
+        let (_dir, store) = temp();
+        crowd(&store, 450);
+        assert!(find(&store, "nombre:z comun").is_empty());
+        // Detrás de todos los que no la llevan: hay que mirarla antes de cortar.
+        add_file(
+            &store,
+            NewFile { mtime: 1, ..file("/r/Índize largo de otras cosas.txt", State::PendingText) },
+            "mucho texto antes de algo comun y mucho texto después",
+        );
+        assert_eq!(find(&store, "nombre:z comun"), ["Índize largo de otras cosas.txt"]);
+        assert_eq!(find(&store, "nombre:i nombre:z"), ["Índize largo de otras cosas.txt"]);
+        add(&store, "/r/ÓK.md", "");
+        assert_eq!(find(&store, "nombre:o ext:md"), ["ÓK.md"]);
+        assert_eq!(find(&store, "ó ext:md"), ["ÓK.md"]);
+    }
+
+    #[test]
+    fn asking_for_more_gives_more() {
+        let (_dir, store) = temp();
+        crowd(&store, 450);
+        // Por el nombre y por el contenido a la vez: cuenta una sola.
+        add(&store, "/r/comun.txt", "comun");
+        for (limit, expected) in [(0, 0), (20, 20), (400, 400), (500, 451), (usize::MAX, 451)] {
+            let hits = search(&store, &Query::parse("comun"), limit).unwrap().hits;
+            assert_eq!(hits.len(), expected, "con límite {limit}");
+            assert!(hits.iter().all(|h| !h.snippet.is_empty()));
+        }
+    }
+
+    #[test]
+    fn strict_sizes_leave_the_edge_out() {
+        let (_dir, store) = temp();
+        for size in 3..=5 {
+            let new = file(&format!("/r/{size}.txt"), State::PendingText);
+            add_file(&store, NewFile { size, mtime: size, ..new }, "");
+        }
+        assert_eq!(find(&store, "tamaño:>4b"), ["5.txt"]);
+        assert_eq!(find(&store, "tamaño:<4b"), ["3.txt"]);
+        assert_eq!(find(&store, "tamaño:4b"), ["5.txt", "4.txt"]);
+        assert_eq!(find(&store, "tamaño:>=4b"), ["5.txt", "4.txt"]);
+        assert_eq!(find(&store, "tamaño:<=4b"), ["4.txt", "3.txt"]);
+        assert!(find(&store, "tamaño:<0b").is_empty());
     }
 
     #[test]
@@ -502,7 +594,25 @@ mod tests {
     fn odd_queries_never_fail() {
         let (_dir, store) = temp();
         add(&store, "/r/a.txt", "x");
-        for raw in ["x nombre:abc", "en:a", "-a", "\"", "*", "a*b", "-", "a -", "en:", "ext:,", "NOT", "a:b:c", "😀", "()", "{name}", "en:*", "'; --"] {
+        for raw in [
+            "x nombre:abc",
+            "en:a",
+            "-a",
+            "\"",
+            "*",
+            "a*b",
+            "-",
+            "a -",
+            "en:",
+            "ext:,",
+            "NOT",
+            "a:b:c",
+            "😀",
+            "()",
+            "{name}",
+            "en:*",
+            "'; --",
+        ] {
             search(&store, &Query::parse(raw), 10).unwrap_or_else(|e| panic!("{raw}: {e}"));
         }
     }

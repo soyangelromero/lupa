@@ -63,7 +63,9 @@ On Omarchy, Lupa uses your theme's colors and changes with it.
 | PNG, JPG, WebP, BMP, TIFF, GIF | Text recognized by OCR |
 | Everything else | Name, folder, size and date |
 
-By default it searches Documents, Desktop, Downloads and Pictures, and picks up changes as they happen. It skips `node_modules`, `.git` and the like, and whatever your `.gitignore` ignores. You can change all of that in Settings.
+The first time, it asks which folders to search; Documents, Desktop, Downloads and Pictures come selected. While it is open it picks up changes as they happen. It skips `node_modules`, `.git` and the like, and whatever your `.gitignore` ignores. You can change all of that in Settings.
+
+It reads gradually, resting as much as it works, and leaves images for when the computer is quiet. On Linux, closing the window quits Lupa, and next time it carries on where it left off; to keep it reading with the window closed, turn on “Keep running when closed” in Settings. On Windows it is on by default, because the shortcut needs it.
 
 ## Narrowing the search
 
@@ -131,4 +133,4 @@ Copyright © 2026 Angel Romero ([@soyangelromero](https://github.com/soyangelrom
 
 Lupa is released under the [MIT License](./LICENSE): you can use, modify, redistribute and sell it, including commercially, as long as you keep the copyright notice.
 
-The interface typeface is [Inter](https://rsms.me/inter/), under the SIL Open Font License.
+The interface typeface is [Inter](https://rsms.me/inter/), under the SIL Open Font License. `lupa licenses` prints the full texts.

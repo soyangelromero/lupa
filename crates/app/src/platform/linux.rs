@@ -16,11 +16,13 @@ pub const OWNS_SHORTCUT: bool = false;
 
 pub fn attach_console() {
     // Por defecto glibc reserva memoria aparte para casi cada hilo, y Lupa tiene
-    // varios que apenas trabajan.
-    // SAFETY: solo ajusta un parámetro, antes de crear ningún hilo.
+    // varios que apenas trabajan. Las imágenes van aparte: si no, tras leer unas
+    // cuantas glibc se queda con su sitio.
+    // SAFETY: solo ajusta parámetros, antes de crear ningún hilo.
     #[cfg(target_env = "gnu")]
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1024 * 1024);
     }
 }
 
@@ -82,13 +84,15 @@ impl ksni::Tray for Tray {
 static TRAY: OnceLock<Handle<Tray>> = OnceLock::new();
 
 /// No todos los escritorios tienen bandeja; sin ella Lupa funciona igual.
-pub fn start(notify: Notify, labels: TrayLabels, _shortcut: &str) {
+/// Devuelve si el atajo funciona, que aquí no es cosa de Lupa.
+pub fn start(notify: Notify, labels: TrayLabels, _shortcut: &str) -> bool {
     match (Tray { notify, labels }).assume_sni_available(true).spawn() {
         Ok(handle) => {
             let _ = TRAY.set(handle);
         }
         Err(err) => tracing::info!("sin icono en la bandeja: {err}"),
     }
+    true
 }
 
 pub fn set_tray_labels(labels: TrayLabels) {

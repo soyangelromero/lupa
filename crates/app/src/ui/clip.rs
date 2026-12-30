@@ -54,18 +54,22 @@ impl Widget<Message, Theme, Renderer> for Clip<'_> {
         let bounds = layout.bounds();
         // Algo más alta que el texto: `iced` solo repinta lo que cambia, y con
         // la capa justa quedaría sin limpiar la última línea de píxeles.
-        let area = Rectangle {
-            y: bounds.y - MARGIN,
-            height: bounds.height + 2.0 * MARGIN,
-            ..bounds
-        };
-        let (Some(area), Some(content)) =
-            (area.intersection(viewport), layout.children().next())
+        let area =
+            Rectangle { y: bounds.y - MARGIN, height: bounds.height + 2.0 * MARGIN, ..bounds };
+        let (Some(area), Some(content)) = (area.intersection(viewport), layout.children().next())
         else {
             return;
         };
         renderer.with_layer(area, |renderer| {
-            self.0.as_widget().draw(&tree.children[0], renderer, theme, style, content, cursor, &area);
+            self.0.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                content,
+                cursor,
+                &area,
+            );
         });
     }
 }

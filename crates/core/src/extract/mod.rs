@@ -80,9 +80,15 @@ fn zipped(path: &Path, ext: &str, max_bytes: u64) -> Result<String> {
         .filter(|name| match ext {
             "docx" | "docm" | "dotx" => {
                 name == "word/document.xml"
-                    || ["word/header", "word/footer", "word/footnotes", "word/endnotes", "word/comments"]
-                        .iter()
-                        .any(|p| name.starts_with(p) && name.ends_with(".xml"))
+                    || [
+                        "word/header",
+                        "word/footer",
+                        "word/footnotes",
+                        "word/endnotes",
+                        "word/comments",
+                    ]
+                    .iter()
+                    .any(|p| name.starts_with(p) && name.ends_with(".xml"))
             }
             "pptx" | "pptm" | "ppsx" => {
                 (name.starts_with("ppt/slides/slide") || name.starts_with("ppt/notesSlides/"))
@@ -186,7 +192,11 @@ mod tests {
         for bytes in [
             "camión".as_bytes().to_vec(),
             b"cami\xf3n".to_vec(),
-            [&[0xff, 0xfe][..], &"camión".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()].concat(),
+            [
+                &[0xff, 0xfe][..],
+                &"camión".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>(),
+            ]
+            .concat(),
         ] {
             std::fs::write(&path, bytes).unwrap();
             assert_eq!(text_of(&path, "txt"), Outcome::Text("camión".into()));
@@ -199,10 +209,16 @@ mod tests {
     fn reads_word_with_entities_and_headers() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.docx");
-        zip_with(&path, &[
-            ("word/header1.xml", "<w:hdr><w:p><w:t>Membrete</w:t></w:p></w:hdr>"),
-            ("word/document.xml", "<?xml version=\"1.0\"?><w:p><w:r><w:t>P&amp;G </w:t></w:r><w:r><w:t>a&#241;o</w:t></w:r></w:p><w:p><w:t>dos</w:t></w:p>"),
-        ]);
+        zip_with(
+            &path,
+            &[
+                ("word/header1.xml", "<w:hdr><w:p><w:t>Membrete</w:t></w:p></w:hdr>"),
+                (
+                    "word/document.xml",
+                    "<?xml version=\"1.0\"?><w:p><w:r><w:t>P&amp;G </w:t></w:r><w:r><w:t>a&#241;o</w:t></w:r></w:p><w:p><w:t>dos</w:t></w:p>",
+                ),
+            ],
+        );
         assert_eq!(text_of(&path, "docx"), Outcome::Text("P&G año\ndos\n\nMembrete".into()));
     }
 
@@ -210,10 +226,13 @@ mod tests {
     fn slides_follow_numeric_order() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.pptx");
-        zip_with(&path, &[
-            ("ppt/slides/slide10.xml", "<a:p><a:t>diez</a:t></a:p>"),
-            ("ppt/slides/slide2.xml", "<a:p><a:t>dos</a:t></a:p>"),
-        ]);
+        zip_with(
+            &path,
+            &[
+                ("ppt/slides/slide10.xml", "<a:p><a:t>diez</a:t></a:p>"),
+                ("ppt/slides/slide2.xml", "<a:p><a:t>dos</a:t></a:p>"),
+            ],
+        );
         assert_eq!(text_of(&path, "pptx"), Outcome::Text("dos\n\ndiez".into()));
     }
 

@@ -32,7 +32,8 @@ impl App {
         let p = self.palette;
         let s = self.s();
 
-        let mut facts = vec![format::size(hit.size, self.lang), format::full_date(hit.mtime, self.lang)];
+        let mut facts =
+            vec![format::size(hit.size, self.lang), format::full_date(hit.mtime, self.lang)];
         if let Some(Loaded { text: preview, .. }) = loaded {
             if preview.pages > 1 {
                 facts.push(format!(
@@ -44,8 +45,7 @@ impl App {
                 ));
             }
             if preview.matches > 0 {
-                let word = if preview.matches == 1 { s.match_one } else { s.match_many };
-                facts.push(format!("{} {word}", format::number(preview.matches as u64, self.lang)));
+                facts.push(format::count(preview.matches as u64, s.matches, self.lang));
             }
         }
 
@@ -67,7 +67,7 @@ impl App {
                     .font(mono())
                     .color(p.muted),
                 text(facts.join("  ·  ")).size(12).color(p.muted),
-                container(actions).padding(Padding { top: 8.0, ..Padding::ZERO }),
+                container(actions.wrap()).padding(Padding { top: 8.0, ..Padding::ZERO }),
             ]
             .spacing(6),
         )
@@ -115,8 +115,9 @@ impl App {
             body = body.push(text(note).size(13).color(p.muted));
         }
 
-        let code = hit.kind == Kind::Code || matches!(classify(&hit.ext).1, Reader::Plain)
-            && matches!(hit.ext.as_str(), "log" | "csv" | "tsv" | "");
+        let code = hit.kind == Kind::Code
+            || matches!(classify(&hit.ext).1, Reader::Plain)
+                && matches!(hit.ext.as_str(), "log" | "csv" | "tsv" | "");
         for passage in &loaded.text.passages {
             body = body.push(self.passage(&loaded.text, passage, code));
         }

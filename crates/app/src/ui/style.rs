@@ -1,6 +1,8 @@
 //! Piezas y estilos compartidos.
 
-use iced::widget::{Button, button, column, container, row, rule, scrollable, svg, text, text_input};
+use iced::widget::{
+    Button, button, column, container, row, rule, scrollable, svg, text, text_input, toggler,
+};
 use iced::{Background, Border, Color, Element, Length, Padding, Shadow};
 
 use super::{MEDIUM, Message};
@@ -27,6 +29,46 @@ pub fn column_line<'a>(p: Palette) -> Element<'a, Message> {
 pub fn framed(p: Palette, body: Element<'_, Message>) -> Element<'_, Message> {
     column![line(p), row![column_line(p), body, column_line(p)].height(Length::Fill), line(p)]
         .into()
+}
+
+/// Bordes de los que tirar para cambiar el tamaño: una ventana sin marco no los
+/// trae.
+pub fn with_edges(body: Element<'_, Message>) -> Element<'_, Message> {
+    use iced::mouse::Interaction;
+    use iced::widget::{mouse_area, space, stack};
+    use iced::window::Direction;
+
+    const GRIP: f32 = 5.0;
+    let grip = |width: Length, height: Length, direction, interaction| {
+        mouse_area(space().width(width).height(height))
+            .on_press(Message::DragEdge(direction))
+            .interaction(interaction)
+    };
+    let (thin, long) = (Length::Fixed(GRIP), Length::Fill);
+    let (down, up) = (Interaction::ResizingDiagonallyDown, Interaction::ResizingDiagonallyUp);
+    let (across, along) = (Interaction::ResizingHorizontally, Interaction::ResizingVertically);
+    stack![
+        body,
+        column![
+            row![
+                grip(thin, thin, Direction::NorthWest, down),
+                grip(long, thin, Direction::North, along),
+                grip(thin, thin, Direction::NorthEast, up),
+            ],
+            row![
+                grip(thin, long, Direction::West, across),
+                space().width(long),
+                grip(thin, long, Direction::East, across),
+            ]
+            .height(long),
+            row![
+                grip(thin, thin, Direction::SouthWest, up),
+                grip(long, thin, Direction::South, along),
+                grip(thin, thin, Direction::SouthEast, down),
+            ],
+        ],
+    ]
+    .into()
 }
 
 pub fn lens<'a>(p: Palette, size: f32) -> Element<'a, Message> {
@@ -65,10 +107,7 @@ pub fn field(p: Palette, status: text_input::Status) -> text_input::Style {
 pub fn tab<'a>(p: Palette, label: &'a str, active: bool) -> Button<'a, Message> {
     let label = text(label).size(13).font(MEDIUM);
     let mark = container(iced::widget::space().width(Length::Fill).height(2)).style(move |_| {
-        container::Style {
-            background: active.then(|| p.accent.into()),
-            ..Default::default()
-        }
+        container::Style { background: active.then(|| p.accent.into()), ..Default::default() }
     });
     // El subrayado mide lo que el texto, así que va en su misma columna.
     let content = iced::widget::stack![
@@ -112,6 +151,28 @@ pub fn secondary<'a>(p: Palette, label: &'a str) -> Button<'a, Message> {
         shadow: Shadow::default(),
         snap: true,
     })
+}
+
+pub fn toggle<'a>(
+    p: Palette,
+    on: bool,
+    message: impl Fn(bool) -> Message + 'a,
+) -> Element<'a, Message> {
+    toggler(on)
+        .size(20)
+        .on_toggle(message)
+        .style(move |_, _| toggler::Style {
+            background: if on { p.accent } else { p.selection }.into(),
+            background_border_width: 0.0,
+            background_border_color: p.line,
+            foreground: if on { p.on_accent } else { p.muted }.into(),
+            foreground_border_width: 0.0,
+            foreground_border_color: p.line,
+            text_color: None,
+            border_radius: Some((if p.radius == 0.0 { 0.0 } else { 10.0 }).into()),
+            padding_ratio: 0.15,
+        })
+        .into()
 }
 
 fn boxed(label: &str) -> Button<'_, Message> {

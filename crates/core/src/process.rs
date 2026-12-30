@@ -15,9 +15,8 @@ pub fn run(mut cmd: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Resul
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("no se pudo ejecutar {:?}", cmd.get_program()))?;
+    let mut child =
+        cmd.spawn().with_context(|| format!("no se pudo ejecutar {:?}", cmd.get_program()))?;
 
     // Cada tubería en su hilo; si no, una llena bloquearía a las demás.
     if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
@@ -62,12 +61,38 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<V
     })
 }
 
-/// Prioridad baja, y sin ventana de consola en Windows.
-#[cfg(unix)]
+/// Prioridad baja, y sin ventana de consola en Windows. Quien ya la tenga baja
+/// está indexando, y su ayudante cede el paso a todo lo demás.
+#[cfg(target_os = "linux")]
 fn background(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
-    // SAFETY: `nice` es segura entre fork y exec: ni reserva memoria ni toma
-    // cerrojos.
+    // SAFETY: sin punteros; en Linux es la prioridad de este hilo.
+    let indexing = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } >= 10;
+    // SAFETY: entre fork y exec solo hay llamadas al sistema: ni se reserva
+    // memoria ni se toman cerrojos.
+    unsafe {
+        cmd.pre_exec(move || {
+            // Si Lupa se cierra, nadie espera ya el resultado.
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            libc::nice(10);
+            // Linux reparte la CPU por sesiones y la prioridad solo cuenta
+            // dentro de cada una: el ayudante necesita la suya.
+            if indexing && libc::setsid() != -1 {
+                let file = libc::open(c"/proc/self/autogroup".as_ptr(), libc::O_WRONLY);
+                if file != -1 {
+                    libc::write(file, c"19".as_ptr().cast(), 2);
+                    libc::close(file);
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn background(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `nice` es segura entre fork y exec.
     unsafe {
         cmd.pre_exec(|| {
             libc::nice(10);

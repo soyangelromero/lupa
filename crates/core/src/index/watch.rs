@@ -25,20 +25,19 @@ pub(super) struct Watch {
 
 impl Watch {
     pub fn new(tasks: Sender<Task>) -> Result<Watch> {
-        let debouncer = new_debouncer(
-            Duration::from_millis(600),
-            None,
-            move |result: DebounceEventResult| match result {
-                Ok(events) => {
-                    let _ = tasks.send(Task::Changes(events));
-                }
-                Err(errors) => {
-                    for err in errors {
-                        tracing::warn!("vigilancia: {err}");
+        let debouncer =
+            new_debouncer(Duration::from_millis(600), None, move |result: DebounceEventResult| {
+                match result {
+                    Ok(events) => {
+                        let _ = tasks.send(Task::Changes(events));
+                    }
+                    Err(errors) => {
+                        for err in errors {
+                            tracing::warn!("vigilancia: {err}");
+                        }
                     }
                 }
-            },
-        )?;
+            })?;
         Ok(Watch { debouncer, folders: HashSet::new(), limited: false })
     }
 

@@ -4,13 +4,15 @@ use std::ffi::OsString;
 use std::io::{Cursor, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use lupa_core::extract::pdf;
+use lupa_core::search::Hit;
 use lupa_core::text::Segment;
 use lupa_core::{Query, Store, paths, search};
 
-use crate::ipc::{self, Command};
+use crate::ipc::{self, Command, Unanswered};
 use crate::ui;
 
 const HELP: &str = "\
@@ -31,6 +33,7 @@ Uso: lupa [orden]
       -0                solo rutas, separadas por NUL (para xargs -0)
   status                estado del índice
   rescan                vuelve a recorrer las carpetas
+  licenses              licencias de Lupa y de lo que lleva dentro
 
   -h, --help            esta ayuda
   -V, --version         versión
@@ -38,9 +41,21 @@ Uso: lupa [orden]
 Filtros: ext:pdf  tipo:imagen  en:Trabajo  nombre:informe  fecha:2026-03
          desde:2026  hasta:ayer  tamaño:>10mb  \"frase exacta\"  -excluir";
 
-/// Órdenes internas para procesar un PDF en un proceso aparte.
+/// Van dentro del ejecutable: en Windows se reparte él solo.
+const LICENSES: [&str; 3] = [
+    include_str!("../../../NOTICE"),
+    include_str!("../../../LICENSE"),
+    include_str!("../assets/fonts/Inter-LICENSE.txt"),
+];
+
+/// Órdenes internas para lo que va en un proceso aparte.
 pub fn helper(args: &[OsString]) -> Option<ExitCode> {
     let result = match args.first()?.to_str()? {
+        #[cfg(windows)]
+        "__ocr" => lupa_core::ocr::helper(&args[1..])
+            .and_then(|s| Ok(std::io::stdout().write_all(s.as_bytes())?)),
+        #[cfg(target_os = "linux")]
+        crate::platform::CLIPBOARD_COMMAND => crate::platform::hold_clipboard(),
         pdf::EXTRACT_COMMAND => extract(args),
         pdf::RENDER_COMMAND => render(args),
         _ => return None,
@@ -60,9 +75,10 @@ fn extract(args: &[OsString]) -> Result<()> {
 }
 
 fn render(args: &[OsString]) -> Result<()> {
-    let [_, path, page, width] = args else { bail!("argumentos incorrectos") };
-    let number = |v: &OsString| v.to_str().and_then(|v| v.parse::<u32>().ok()).context("no es un número");
-    let image = pdf::render_here(Path::new(path), number(page)? as usize, number(width)?)?;
+    let [_, path, page, dpi] = args else { bail!("argumentos incorrectos") };
+    let number =
+        |v: &OsString| v.to_str().and_then(|v| v.parse::<u32>().ok()).context("no es un número");
+    let image = pdf::render_here(Path::new(path), number(page)? as usize, number(dpi)?)?;
     let mut png = Vec::new();
     image.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)?;
     Ok(std::io::stdout().write_all(&png)?)
@@ -83,6 +99,10 @@ pub fn run(args: &[OsString]) -> Result<ExitCode> {
         ["rescan"] => tell(Command::Rescan),
         ["search", ref rest @ ..] => search_command(rest),
         ["status"] => status(),
+        ["licenses"] => {
+            println!("{}", LICENSES.map(str::trim).join(&format!("\n\n{}\n\n", "-".repeat(72))));
+            Ok(ExitCode::SUCCESS)
+        }
         ["-h" | "--help" | "help"] => {
             println!("{HELP}");
             Ok(ExitCode::SUCCESS)
@@ -98,19 +118,33 @@ pub fn run(args: &[OsString]) -> Result<ExitCode> {
 /// Entrega la orden a la instancia en marcha o, si no la hay, se convierte en
 /// ella.
 fn open(command: Command, visible: bool) -> Result<ExitCode> {
-    if ipc::send(&command).is_ok() {
-        return Ok(ExitCode::SUCCESS);
-    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let instance = loop {
+        match ipc::send(&command) {
+            Ok(()) => return Ok(ExitCode::SUCCESS),
+            Err(err @ Unanswered::Busy) => return Err(err.into()),
+            Err(Unanswered::NotRunning) => {}
+        }
+        if let Some(instance) = ipc::claim()? {
+            break instance;
+        }
+        // Otra está arrancando o terminando: enseguida contesta o deja el sitio.
+        if Instant::now() > deadline {
+            return Err(Unanswered::Busy.into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let text = match command {
         Command::Show(text) => text,
         _ => None,
     };
     ui::run(visible, text)?;
+    drop(instance);
     Ok(ExitCode::SUCCESS)
 }
 
 fn tell(command: Command) -> Result<ExitCode> {
-    ipc::send(&command).context("Lupa no está en marcha")?;
+    ipc::send(&command)?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -123,7 +157,8 @@ fn search_command(args: &[&str]) -> Result<ExitCode> {
             "--json" => json = true,
             "-0" => nul = true,
             "-n" | "--limit" => {
-                limit = args.next().and_then(|n| n.parse().ok()).context("-n necesita un número")?;
+                limit =
+                    args.next().and_then(|n| n.parse().ok()).context("-n necesita un número")?;
             }
             "--" => text.extend(args.by_ref()),
             word => text.push(word),
@@ -138,15 +173,14 @@ fn search_command(args: &[&str]) -> Result<ExitCode> {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     for hit in &results.hits {
         if json {
-            let line = serde_json::json!({
-                "path": hit.path, "name": hit.name, "size": hit.size, "modified": hit.mtime,
-                "snippet": hit.snippet.iter().map(|s| s.text.as_str()).collect::<String>(),
-            });
-            writeln!(out, "{line}")?;
+            writeln!(out, "{}", to_json(hit))?;
         } else if nul {
-            write!(out, "{}\0", hit.path)?;
+            // Los bytes tal cual: un nombre no tiene por qué ser texto.
+            out.write_all(hit.file().as_os_str().as_encoded_bytes())?;
+            out.write_all(b"\0")?;
         } else {
-            writeln!(out, "{}", hit.path)?;
+            out.write_all(hit.file().as_os_str().as_encoded_bytes())?;
+            out.write_all(b"\n")?;
             if !hit.snippet.is_empty() {
                 writeln!(out, "    {}", paint(&hit.snippet, color))?;
             }
@@ -154,6 +188,22 @@ fn search_command(args: &[&str]) -> Result<ExitCode> {
     }
     // Como grep: sin resultados, código 1.
     Ok(if results.hits.is_empty() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+/// JSON solo admite texto. Si la ruta no lo es, `path` vale para enseñarla y
+/// `path_hex` lleva los bytes de verdad.
+fn to_json(hit: &Hit) -> serde_json::Value {
+    let file = hit.file();
+    let mut line = serde_json::json!({
+        "path": file.to_string_lossy(), "name": hit.name, "size": hit.size,
+        "modified": hit.mtime,
+        "snippet": hit.snippet.iter().map(|s| s.text.as_str()).collect::<String>(),
+    });
+    if file.to_str().is_none() {
+        let bytes = file.as_os_str().as_encoded_bytes();
+        line["path_hex"] = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>().into();
+    }
+    line
 }
 
 fn paint(segments: &[Segment], color: bool) -> String {
@@ -186,5 +236,6 @@ fn existing_index() -> Result<Store> {
     if !path.exists() {
         bail!("todavía no hay índice; abre Lupa una vez para crearlo");
     }
-    Store::open(&path)
+    // Nunca `open`: preguntar no puede crear, cambiar ni borrar nada.
+    Store::open_read_only(&path)
 }

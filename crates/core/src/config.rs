@@ -44,6 +44,10 @@ pub struct Config {
     /// Atajo global. Solo en Windows: en Wayland lo asigna el escritorio.
     pub shortcut: String,
     pub hide_on_blur: bool,
+    /// Cerrar la ventana no cierra Lupa.
+    pub keep_running: bool,
+    /// Lo que medía la ventana al cerrarla.
+    pub window: Option<[u32; 2]>,
 }
 
 impl Default for Config {
@@ -76,6 +80,9 @@ impl Default for Config {
             appearance: Appearance::Auto,
             shortcut: "Alt+Space".into(),
             hide_on_blur: false,
+            // En Windows el atajo es cosa de Lupa: si se cierra, no hay atajo.
+            keep_running: cfg!(windows),
+            window: None,
         }
     }
 }
@@ -84,17 +91,14 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-fn default_folders() -> Vec<PathBuf> {
+/// Documentos, Escritorio, Descargas e Imágenes: las que existan.
+pub fn default_folders() -> Vec<PathBuf> {
     let home = dirs::home_dir();
     let mut out: Vec<PathBuf> = Vec::new();
-    for dir in [
-        dirs::document_dir(),
-        dirs::desktop_dir(),
-        dirs::download_dir(),
-        dirs::picture_dir(),
-    ]
-    .into_iter()
-    .flatten()
+    for dir in
+        [dirs::document_dir(), dirs::desktop_dir(), dirs::download_dir(), dirs::picture_dir()]
+            .into_iter()
+            .flatten()
     {
         // Sin escritorio configurado, XDG devuelve la carpeta personal entera.
         if Some(&dir) != home.as_ref() && dir.is_dir() && !out.contains(&dir) {
@@ -105,6 +109,11 @@ fn default_folders() -> Vec<PathBuf> {
 }
 
 impl Config {
+    /// Ya hay ajustes guardados, aunque sean de Lupa 0.1.
+    pub fn exists(path: &Path) -> bool {
+        path.exists() || crate::paths::legacy_config_file().is_some_and(|p| p.exists())
+    }
+
     /// Nunca falla: un archivo roto se aparta y se sigue con los valores por
     /// defecto, para que un error de sintaxis no impida abrir la aplicación.
     pub fn load(path: &Path) -> Config {

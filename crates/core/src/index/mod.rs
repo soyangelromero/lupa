@@ -4,6 +4,9 @@
 //! Lo que encuentra lo deja apuntado como pendiente en el propio índice, y de
 //! ahí lo recogen los hilos lectores y los de OCR.
 
+mod mounts;
+mod pace;
+mod rules;
 mod scan;
 mod watch;
 mod work;
@@ -19,7 +22,7 @@ use anyhow::Result;
 use crate::config::Config;
 use crate::extract::pdf::Helper;
 use crate::ocr::{Availability, OcrEngine};
-use crate::store::{Counts, State, Store};
+use crate::store::{Counts, Key, State, Store};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
@@ -30,10 +33,14 @@ pub struct Status {
     pub ocr: Availability,
     pub ocr_enabled: bool,
     pub ocr_paused: bool,
+    /// El OCR espera a que los demás programas dejen de usar tanto el equipo.
+    pub ocr_waiting: bool,
     /// El sistema no deja vigilar más carpetas (límite de inotify).
     pub watch_limited: bool,
     /// Carpetas configuradas que ahora mismo no existen.
     pub missing: Vec<PathBuf>,
+    /// Lo que no se deja leer, dentro de las que sí existen.
+    pub unreadable: Vec<PathBuf>,
 }
 
 #[derive(Default)]
@@ -41,8 +48,10 @@ struct Live {
     scanning: bool,
     current: Option<String>,
     ocr: Availability,
+    ocr_waiting: bool,
     watch_limited: bool,
     missing: Vec<PathBuf>,
+    unreadable: Vec<PathBuf>,
 }
 
 pub(crate) enum Task {
@@ -62,7 +71,10 @@ pub(crate) struct Shared {
     epoch: AtomicU64,
     stop: AtomicBool,
     paused: AtomicBool,
-    busy: Mutex<Vec<i64>>,
+    probe: AtomicBool,
+    probing: Mutex<()>,
+    busy: Mutex<Vec<Key>>,
+    pace: pace::Pace,
     wake: (Mutex<u64>, Condvar),
 }
 
@@ -104,6 +116,18 @@ impl Shared {
             })
             .unwrap_or_else(|p| p.into_inner());
     }
+
+    /// Descansa sin nada entre manos; solo lo interrumpe el cierre.
+    fn rest(&self, time: Duration) {
+        self.pace.watch(time, |time| {
+            let guard = lock(&self.wake.0);
+            let _guard = self
+                .wake
+                .1
+                .wait_timeout_while(guard, time, |_| !self.stopping())
+                .unwrap_or_else(|p| p.into_inner());
+        });
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -128,6 +152,8 @@ impl Engine {
     ) -> Result<Engine> {
         store.quarantine_crashers()?;
         let ocr_workers = config.ocr_workers.clamp(1, 4);
+        // Quien pide más de un lector de imágenes prefiere acabar antes.
+        let gentle = ocr_workers == 1 && !cfg!(test);
         let shared = Arc::new(Shared {
             store,
             helper,
@@ -138,7 +164,10 @@ impl Engine {
             epoch: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
+            probe: AtomicBool::new(true),
+            probing: Mutex::new(()),
             busy: Mutex::default(),
+            pace: pace::Pace::new(gentle),
             wake: Default::default(),
         });
 
@@ -155,7 +184,8 @@ impl Engine {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         // Pocos y con poca prioridad: indexar no corre prisa y no debe notarse
         // en lo que se esté haciendo con el equipo.
-        for _ in 0..(cores / 4).clamp(1, 2) {
+        let text_workers = if gentle { 1 } else { (cores / 4).clamp(1, 2) };
+        for _ in 0..text_workers {
             let shared = shared.clone();
             spawn("lupa-texto", move || {
                 lower_priority();
@@ -166,13 +196,7 @@ impl Engine {
             let shared = shared.clone();
             spawn("lupa-ocr", move || {
                 lower_priority();
-                let available = shared.engine.probe();
-                let ready = available.ready;
-                shared.live().ocr = available;
-                shared.changed();
-                if ready {
-                    work::run(&shared, State::PendingOcr);
-                }
+                work::run(&shared, State::PendingOcr);
             })?;
         }
 
@@ -195,12 +219,15 @@ impl Engine {
             ocr: live.ocr.clone(),
             ocr_enabled: config.ocr,
             ocr_paused: self.shared.paused.load(Ordering::Relaxed),
+            ocr_waiting: live.ocr_waiting,
             watch_limited: live.watch_limited,
             missing: live.missing.clone(),
+            unreadable: live.unreadable.clone(),
         }
     }
 
     pub fn set_config(&self, config: Config) {
+        let enable = config.ocr && !self.shared.config().ocr;
         let config = Arc::new(config);
         let rescan = {
             let old = self.shared.config();
@@ -212,11 +239,19 @@ impl Engine {
                 || old.respect_gitignore != config.respect_gitignore
         };
         *self.shared.config.write().unwrap_or_else(|p| p.into_inner()) = config;
+        if enable {
+            self.detect_ocr();
+        }
         if rescan {
             self.rescan();
         }
         self.shared.wake_workers();
         self.shared.changed();
+    }
+
+    pub fn detect_ocr(&self) {
+        self.shared.probe.store(true, Ordering::Release);
+        self.shared.wake_workers();
     }
 
     pub fn rescan(&self) {
@@ -226,6 +261,7 @@ impl Engine {
 
     /// Reintenta lo que falló y vuelve a recorrer las carpetas.
     pub fn refresh(&self) {
+        self.detect_ocr();
         if let Err(err) = self.shared.store.retry_failed() {
             tracing::warn!("no se pudo reintentar lo fallido: {err:#}");
         }

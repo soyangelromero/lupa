@@ -45,37 +45,13 @@ struct Mailbox {
 static MAILBOX: OnceLock<Mailbox> = OnceLock::new();
 
 /// La bandeja y el atajo exigen un hilo con bucle de mensajes de Windows, y
-/// solo se pueden tocar desde él.
-pub fn start(notify: Notify, labels: TrayLabels, shortcut: &str) {
+/// solo se pueden tocar desde él. Devuelve si el atajo ha quedado registrado.
+pub fn start(notify: Notify, labels: TrayLabels, shortcut: &str) -> bool {
     let shortcut = shortcut.to_owned();
     let (requests, inbox) = channel::<Request>();
     let (ready, started) = channel();
 
     let spawned = std::thread::Builder::new().name("lupa-bandeja".into()).spawn(move || {
-        let _ = ready.send(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() });
-
-        let open = MenuItem::new(labels.open, true, None);
-        let quit = MenuItem::new(labels.quit, true, None);
-        let menu = Menu::new();
-        let _ = menu.append_items(&[&open, &PredefinedMenuItem::separator(), &quit]);
-        let icon = image::load_from_memory(include_bytes!("../../assets/tray.png"))
-            .ok()
-            .map(|i| i.to_rgba8())
-            .and_then(|i| {
-                let (w, h) = i.dimensions();
-                tray_icon::Icon::from_rgba(i.into_raw(), w, h).ok()
-            });
-        let mut builder = TrayIconBuilder::new()
-            .with_tooltip("Lupa")
-            .with_menu(Box::new(menu))
-            .with_menu_on_left_click(false);
-        if let Some(icon) = icon {
-            builder = builder.with_icon(icon);
-        }
-        let _tray = builder
-            .build()
-            .inspect_err(|err| tracing::warn!("sin icono en la bandeja: {err}"));
-
         let hotkeys = GlobalHotKeyManager::new()
             .inspect_err(|err| tracing::warn!("sin atajo global: {err}"))
             .ok();
@@ -97,9 +73,35 @@ pub fn start(notify: Notify, labels: TrayLabels, shortcut: &str) {
             }
             true
         };
-        if !assign(&shortcut) {
+        let assigned = assign(&shortcut);
+        if !assigned {
             tracing::warn!("no se pudo registrar el atajo {shortcut}");
         }
+        // Antes de la bandeja, que al iniciar sesión puede hacerse esperar.
+        // SAFETY: sin punteros.
+        let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        let _ = ready.send((thread, assigned));
+
+        let open = MenuItem::new(labels.open, true, None);
+        let quit = MenuItem::new(labels.quit, true, None);
+        let menu = Menu::new();
+        let _ = menu.append_items(&[&open, &PredefinedMenuItem::separator(), &quit]);
+        let icon = image::load_from_memory(include_bytes!("../../assets/tray.png"))
+            .ok()
+            .map(|i| i.to_rgba8())
+            .and_then(|i| {
+                let (w, h) = i.dimensions();
+                tray_icon::Icon::from_rgba(i.into_raw(), w, h).ok()
+            });
+        let mut builder = TrayIconBuilder::new()
+            .with_tooltip("Lupa")
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false);
+        if let Some(icon) = icon {
+            builder = builder.with_icon(icon);
+        }
+        let _tray =
+            builder.build().inspect_err(|err| tracing::warn!("sin icono en la bandeja: {err}"));
 
         let mut msg = MSG::default();
         // SAFETY: bucle de mensajes estándar, con `msg` vivo todo el tiempo.
@@ -144,10 +146,12 @@ pub fn start(notify: Notify, labels: TrayLabels, shortcut: &str) {
         }
     });
     if spawned.is_ok()
-        && let Ok(thread) = started.recv()
+        && let Ok((thread, assigned)) = started.recv()
     {
         let _ = MAILBOX.set(Mailbox { thread, requests });
+        return assigned;
     }
+    false
 }
 
 fn post(request: Request) {
@@ -190,10 +194,7 @@ pub fn reveal(path: &Path) -> Result<()> {
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 pub fn autostart() -> bool {
-    windows_registry::CURRENT_USER
-        .open(RUN_KEY)
-        .and_then(|key| key.get_string("Lupa"))
-        .is_ok()
+    windows_registry::CURRENT_USER.open(RUN_KEY).and_then(|key| key.get_string("Lupa")).is_ok()
 }
 
 pub fn set_autostart(enabled: bool) -> Result<()> {

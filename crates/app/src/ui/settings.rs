@@ -1,12 +1,12 @@
 //! Ajustes y ayuda. Los cambios se guardan al momento: no hay botón de
 //! aceptar.
 
-use iced::widget::{column, container, row, scrollable, space, text, text_input, toggler};
+use iced::widget::{column, container, row, scrollable, space, text, text_input};
 use iced::{Border, Center, Element, Length, Padding};
 use lupa_core::config::{Appearance, Language};
 
 use super::typing::typing;
-use super::{App, MEDIUM, Message, SEMIBOLD, Screen, mono, style, toggle_command};
+use super::{App, MEDIUM, Message, SEMIBOLD, Screen, Shape, mono, page_id, style, toggle_command};
 use crate::{format, platform};
 
 const LABEL: f32 = 250.0;
@@ -24,6 +24,7 @@ impl App {
             iced::widget::mouse_area(container(bar).padding([15, 28])).on_press(Message::Drag),
             style::line(p),
             scrollable(container(body).padding([24, 28]).width(Length::Fill))
+                .id(page_id())
                 .direction(style::thin_bar())
                 .style(style::scroll(p))
                 .height(Length::Fill)
@@ -43,13 +44,13 @@ impl App {
         self.page(s.settings, sections.into())
     }
 
-    /// Título a la izquierda y controles a la derecha.
+    /// Título a la izquierda y controles a la derecha, o debajo si no caben.
     fn section<'a>(&self, title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
-        row![
-            container(text(title).size(14).font(SEMIBOLD)).width(LABEL * 0.72),
-            container(body).width(Length::Fill)
-        ]
-        .into()
+        let title = text(title).size(14).font(SEMIBOLD);
+        if self.shape() != Shape::Wide {
+            return column![title, body].spacing(12).into();
+        }
+        row![container(title).width(LABEL * 0.72), container(body).width(Length::Fill)].into()
     }
 
     fn folder_settings(&self) -> Element<'_, Message> {
@@ -58,24 +59,33 @@ impl App {
         let mut list = column![text(s.folders_hint).size(13).color(p.muted)].spacing(8);
         for folder in &self.config.folders {
             let missing = self.status.missing.contains(folder);
-            let mut line = row![
-                text(format::place(&folder.to_string_lossy())).size(13).font(mono())
-            ]
-            .spacing(12)
-            .align_y(Center);
+            let mut line =
+                row![text(format::place(&folder.to_string_lossy())).size(13).font(mono())]
+                    .spacing(12)
+                    .align_y(Center);
             if missing {
                 line = line.push(text(s.missing).size(12).color(p.danger));
             }
             line = line.push(space::horizontal());
-            line = line
-                .push(style::link(p, s.remove).on_press(Message::RemoveFolder(folder.clone())));
-            list = list.push(container(line).padding([9, 13]).width(Length::Fill).style(move |_| {
-                container::Style {
-                    background: Some(p.surface.into()),
-                    border: Border { radius: p.radius.into(), ..Default::default() },
-                    ..Default::default()
-                }
-            }));
+            line =
+                line.push(style::link(p, s.remove).on_press(Message::RemoveFolder(folder.clone())));
+            list =
+                list.push(container(line).padding([9, 13]).width(Length::Fill).style(move |_| {
+                    container::Style {
+                        background: Some(p.surface.into()),
+                        border: Border { radius: p.radius.into(), ..Default::default() },
+                        ..Default::default()
+                    }
+                }));
+        }
+        if !self.status.unreadable.is_empty() {
+            // Con unas pocas basta para saber dónde está el problema.
+            let shown = self.status.unreadable.iter().take(5);
+            let places: Vec<String> =
+                shown.map(|path| format::place(&path.to_string_lossy())).collect();
+            list = list
+                .push(text(s.unreadable_folders).size(12).color(p.danger))
+                .push(text(places.join("\n")).size(12).font(mono()).color(p.muted));
         }
         list.push(style::secondary(p, s.add_folder).on_press(Message::AddFolder)).into()
     }
@@ -83,13 +93,28 @@ impl App {
     fn content_settings(&self) -> Element<'_, Message> {
         let p = self.palette;
         let s = self.s();
-        let ocr_hint = if self.status.ocr.ready {
-            format!("{} {}", s.ocr_ready, self.status.ocr.languages.join(", "))
-        } else {
-            s.ocr_missing.to_owned()
+        use lupa_core::ocr::Problem;
+        let ocr_hint = match self.status.ocr.problem {
+            Some(Problem::Missing) => s.ocr_missing.to_owned(),
+            Some(Problem::Languages) => s.ocr_languages.to_owned(),
+            Some(Problem::Execution) => s.ocr_error.to_owned(),
+            _ if self.status.ocr.ready => {
+                let extra = if self.status.ocr.problem == Some(Problem::Preferred) {
+                    s.ocr_preferred
+                } else {
+                    ""
+                };
+                format!("{} {}{}", s.ocr_ready, self.status.ocr.languages.join(", "), extra)
+            }
+            _ => "…".into(),
         };
         column![
             self.switch(s.ocr, Some(ocr_hint), self.config.ocr, Message::SetOcr),
+            // Solo cuando falta algo que se pueda instalar.
+            self.status
+                .ocr
+                .problem
+                .map(|_| style::secondary(p, s.ocr_detect).on_press(Message::DetectOcr)),
             self.switch(
                 s.hidden,
                 Some(s.hidden_hint.into()),
@@ -184,6 +209,12 @@ impl App {
                 self.autostart,
                 Message::SetAutostart
             ),
+            self.switch(
+                s.keep_running,
+                Some(s.keep_running_hint.into()),
+                self.config.keep_running,
+                Message::SetKeepRunning
+            ),
             self.switch(s.hide_on_blur, None, self.config.hide_on_blur, Message::SetHideOnBlur),
         ]
         .spacing(18)
@@ -194,19 +225,19 @@ impl App {
         let p = self.palette;
         let s = self.s();
         let c = self.status.counts;
-        let n = |n| format::number(n, self.lang);
-        let mut facts = vec![
-            format!("{} {}", n(c.files), s.files),
-            format!("{} {}", n(c.readable), s.index_with_text),
-        ];
+        let n = |n, words| format::count(n, words, self.lang);
+        let mut facts = vec![n(c.files, s.files), n(c.readable, s.index_with_text)];
         if c.pending_text > 0 {
-            facts.push(format!("{} {}", n(c.pending_text), s.left));
+            facts.push(n(c.pending_text, s.left));
         }
         if c.pending_ocr > 0 {
-            facts.push(format!("{} {}", n(c.pending_ocr), s.ocr_pending));
+            facts.push(n(c.pending_ocr, s.ocr_pending));
         }
         if c.failed > 0 {
-            facts.push(format!("{} {}", n(c.failed), s.index_failed));
+            facts.push(n(c.failed, s.index_failed));
+        }
+        if c.failed_pages > 0 {
+            facts.push(n(c.failed_pages, s.failed_pages));
         }
         let mut body = column![text(facts.join("  ·  ")).size(13)].spacing(12);
         if self.status.watch_limited {
@@ -235,23 +266,7 @@ impl App {
         if let Some(hint) = hint {
             words = words.push(text(hint).size(12).color(p.muted));
         }
-        row![
-            words,
-            toggler(on).size(20).on_toggle(message).style(move |_, _| toggler::Style {
-                background: if on { p.accent } else { p.selection }.into(),
-                background_border_width: 0.0,
-                background_border_color: p.line,
-                foreground: if on { p.on_accent } else { p.muted }.into(),
-                foreground_border_width: 0.0,
-                foreground_border_color: p.line,
-                text_color: None,
-                border_radius: Some((if p.radius == 0.0 { 0.0 } else { 10.0 }).into()),
-                padding_ratio: 0.15,
-            })
-        ]
-        .spacing(20)
-        .align_y(Center)
-        .into()
+        row![words, style::toggle(p, on, message)].spacing(20).align_y(Center).into()
     }
 
     fn choice<'a, T: Copy + PartialEq + 'a>(
@@ -263,11 +278,8 @@ impl App {
     ) -> Element<'a, Message> {
         let p = self.palette;
         let buttons = options.map(|(name, value)| {
-            let button = if value == current {
-                style::primary(p, name)
-            } else {
-                style::secondary(p, name)
-            };
+            let button =
+                if value == current { style::primary(p, name) } else { style::secondary(p, name) };
             button.on_press(message(value)).into()
         });
         row![text(label).size(14).width(Length::Fill), row(buttons).spacing(6)]
@@ -277,12 +289,14 @@ impl App {
 
     pub(super) fn help_page(&self) -> Element<'_, Message> {
         let s = self.s();
-        let body = row![
-            self.help_table(s.help_keys_title, s.help_keys, false),
-            self.help_table(s.help_filters_title, s.help_filters, true),
-        ]
-        .spacing(48);
-        self.page(s.help, body.into())
+        let keys = self.help_table(s.help_keys_title, s.help_keys, false);
+        let filters = self.help_table(s.help_filters_title, s.help_filters, true);
+        let body = if self.shape() == Shape::Wide {
+            row![keys, filters].spacing(48).into()
+        } else {
+            column![keys, filters].spacing(28).into()
+        };
+        self.page(s.help, body)
     }
 
     fn help_table<'a>(

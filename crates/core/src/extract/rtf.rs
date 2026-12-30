@@ -2,8 +2,20 @@
 
 /// Grupos con datos internos que no son texto del documento.
 const HIDDEN: &[&str] = &[
-    "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "themedata", "datastore",
-    "latentstyles", "listtable", "listoverridetable", "rsidtbl", "generator", "filetbl",
+    "fonttbl",
+    "colortbl",
+    "stylesheet",
+    "info",
+    "pict",
+    "object",
+    "themedata",
+    "datastore",
+    "latentstyles",
+    "listtable",
+    "listoverridetable",
+    "rsidtbl",
+    "generator",
+    "filetbl",
 ];
 
 pub fn strip(src: &[u8]) -> String {

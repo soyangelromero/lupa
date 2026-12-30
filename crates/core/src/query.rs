@@ -40,6 +40,7 @@ pub struct Query {
     /// Segundos Unix: `after` incluido, `before` excluido.
     pub after: Option<i64>,
     pub before: Option<i64>,
+    /// En bytes, ambos incluidos.
     pub min_size: Option<i64>,
     pub max_size: Option<i64>,
 }
@@ -106,11 +107,8 @@ impl Query {
     pub(crate) fn fts(&self) -> Option<String> {
         let long = |t: &&Term| !t.is_letter();
         let all = self.terms.iter().filter(long).map(fts_term);
-        let names = self
-            .name_terms
-            .iter()
-            .filter(long)
-            .map(|t| format!("{{name}} : {}", fts_term(t)));
+        let names =
+            self.name_terms.iter().filter(long).map(|t| format!("{{name}} : {}", fts_term(t)));
         let parts: Vec<String> = all.chain(names).collect();
         (!parts.is_empty()).then(|| parts.join(" AND "))
     }
@@ -158,14 +156,15 @@ impl Query {
                 None => return false,
             },
             "tamano" | "size" => {
-                let (number, smaller) = match value.strip_prefix('<') {
-                    Some(rest) => (rest, true),
-                    None => (value.trim_start_matches('>'), false),
-                };
-                match parse_size(number) {
-                    Some(bytes) if smaller => self.max_size = Some(bytes),
-                    Some(bytes) => self.min_size = Some(bytes),
-                    None => return false,
+                // Sin signo es «al menos», como siempre.
+                let signs = ["<=", ">=", "<", ">", ""];
+                let sign = signs.into_iter().find(|sign| value.starts_with(sign)).unwrap_or("");
+                let Some(bytes) = parse_size(&value[sign.len()..]) else { return false };
+                match sign {
+                    "<" => self.max_size = Some(bytes.ceil() as i64 - 1),
+                    "<=" => self.max_size = Some(bytes.floor() as i64),
+                    ">" => self.min_size = Some((bytes.floor() as i64).saturating_add(1)),
+                    _ => self.min_size = Some(bytes as i64),
                 }
             }
             _ => return false,
@@ -235,15 +234,16 @@ fn period(value: &str, now: &ZonedDateTime) -> Option<(i64, i64)> {
         "mes" | "month" => (today.checked_sub(1.month()).ok()?, today.tomorrow().ok()?),
         "ano" | "year" => (today.checked_sub(1.year()).ok()?, today.tomorrow().ok()?),
         text => {
-            let parts: Vec<i16> = text
-                .split(['-', '/'])
-                .map(|p| p.parse().ok())
-                .collect::<Option<_>>()?;
+            let parts: Vec<i16> =
+                text.split(['-', '/']).map(|p| p.parse().ok()).collect::<Option<_>>()?;
             // `new` valida: `date` entraría en pánico con un mes 13.
-            let date = |y, m: i16, d: i16| Date::new(y, m.try_into().ok()?, d.try_into().ok()?).ok();
+            let date =
+                |y, m: i16, d: i16| Date::new(y, m.try_into().ok()?, d.try_into().ok()?).ok();
             match parts[..] {
                 [y] if y >= 1000 => (date(y, 1, 1)?, date(y, 1, 1)?.checked_add(1.year()).ok()?),
-                [y, m] if y >= 1000 => (date(y, m, 1)?, date(y, m, 1)?.checked_add(1.month()).ok()?),
+                [y, m] if y >= 1000 => {
+                    (date(y, m, 1)?, date(y, m, 1)?.checked_add(1.month()).ok()?)
+                }
                 [y, m, d] if y >= 1000 => (date(y, m, d)?, date(y, m, d)?.tomorrow().ok()?),
                 // Como se escribe en español: 15/03/2026.
                 [d, m, y] if y >= 1000 => (date(y, m, d)?, date(y, m, d)?.tomorrow().ok()?),
@@ -251,11 +251,12 @@ fn period(value: &str, now: &ZonedDateTime) -> Option<(i64, i64)> {
             }
         }
     };
-    let seconds = |d: Date| Some(d.to_zoned_datetime(now.time_zone().clone()).ok()?.timestamp().as_second());
+    let seconds =
+        |d: Date| Some(d.to_zoned_datetime(now.time_zone().clone()).ok()?.timestamp().as_second());
     Some((seconds(from)?, seconds(to)?))
 }
 
-fn parse_size(value: &str) -> Option<i64> {
+fn parse_size(value: &str) -> Option<f64> {
     let value = value.trim().to_ascii_lowercase();
     let split = value.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(value.len());
     let (number, unit) = value.split_at(split);
@@ -267,7 +268,7 @@ fn parse_size(value: &str) -> Option<i64> {
         _ => return None,
     };
     let number: f64 = number.trim().replace(',', ".").parse().ok()?;
-    (number >= 0.0).then_some((number * factor) as i64)
+    (number >= 0.0).then_some(number * factor)
 }
 
 #[cfg(test)]
@@ -321,8 +322,16 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(parse("tamaño:>10mb").min_size, Some(10 << 20));
-        assert_eq!(parse("size:<1,5k").max_size, Some(1536));
+        // Los límites guardados están incluidos; los signos estrictos, no.
+        assert_eq!(parse("tamaño:>10mb").min_size, Some((10 << 20) + 1));
+        assert_eq!(parse("tamaño:>=10mb").min_size, Some(10 << 20));
+        assert_eq!(parse("tamaño:10mb").min_size, Some(10 << 20));
+        assert_eq!(parse("size:<1,5k").max_size, Some(1535));
+        assert_eq!(parse("size:<=1,5k").max_size, Some(1536));
+        assert_eq!(parse("size:>1.5b").min_size, Some(2));
+        assert_eq!(parse("size:<1.5b").max_size, Some(1));
+        assert_eq!(parse("size:<0").max_size, Some(-1));
+        assert_eq!(parse("size:>99999999999gb").min_size, Some(i64::MAX));
     }
 
     #[test]

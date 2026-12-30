@@ -42,10 +42,7 @@ impl Kind {
     ];
 
     pub fn from_i64(value: i64) -> Kind {
-        Self::ALL
-            .into_iter()
-            .find(|k| *k as i64 == value)
-            .unwrap_or(Kind::Other)
+        Self::ALL.into_iter().find(|k| *k as i64 == value).unwrap_or(Kind::Other)
     }
 
     /// Nombres aceptados en `tipo:`, en español e inglés.

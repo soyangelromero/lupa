@@ -30,6 +30,11 @@ pub fn number(n: u64, lang: Lang) -> String {
     out
 }
 
+/// «1 archivo», «2 archivos».
+pub fn count(n: u64, (one, many): (&str, &str), lang: Lang) -> String {
+    format!("{} {}", number(n, lang), if n == 1 { one } else { many })
+}
+
 /// «14:32», «ayer», «mar», «12 mar» o «12 mar 2024», según lo lejos que quede.
 pub fn when(seconds: i64, lang: Lang, now: &ZonedDateTime) -> String {
     let Ok(stamp) = Timestamp::from_second(seconds) else { return String::new() };
@@ -94,6 +99,21 @@ mod tests {
         assert_eq!(size(25 << 20, Lang::En), "25 MB");
         assert_eq!(number(1_234_567, Lang::Es), "1.234.567");
         assert_eq!(number(999, Lang::En), "999");
+    }
+
+    #[test]
+    fn counts_agree_in_number() {
+        for (lang, zero, one, two) in [
+            (Lang::Es, "0 archivos", "1 archivo", "2 archivos"),
+            (Lang::En, "0 files", "1 file", "2 files"),
+        ] {
+            let say = |n| count(n, lang.strings().files, lang);
+            assert_eq!([say(0), say(1), say(2)], [zero, one, two]);
+        }
+        let s = Lang::Es.strings();
+        assert_eq!(count(1, s.ocr_pending, Lang::Es), "1 imagen por leer");
+        assert_eq!(count(1, s.index_failed, Lang::Es), "1 no se pudo leer");
+        assert_eq!(count(2, s.index_failed, Lang::Es), "2 no se pudieron leer");
     }
 
     #[test]

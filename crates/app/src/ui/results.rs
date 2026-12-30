@@ -5,6 +5,7 @@ use iced::widget::{
 };
 use iced::{Border, Center, Color, Element, Length, Padding};
 use lupa_core::search::Hit;
+use lupa_core::store::NewerIndex;
 use lupa_core::text::{Segment, highlight};
 
 use super::clip::clip;
@@ -39,9 +40,11 @@ impl App {
         let now = jiff::ZonedDateTime::now();
         let rows =
             self.results.hits.iter().enumerate().map(|(i, hit)| self.result_row(i, hit, &now));
-        let list = scrollable(
-            column(rows).padding(Padding { top: HEADER, bottom: HEADER, ..Padding::ZERO }),
-        )
+        let list = scrollable(column(rows).padding(Padding {
+            top: HEADER,
+            bottom: HEADER,
+            ..Padding::ZERO
+        }))
         .id(list_id())
         .on_scroll(Message::Scrolled)
         .direction(style::thin_bar())
@@ -51,7 +54,9 @@ impl App {
         match &self.results.corrected {
             Some(fixed) => column![
                 container(
-                    text(format!("{} «{fixed}».", self.s().showing_instead)).size(12).color(p.muted)
+                    text(format!("{} «{fixed}».", self.s().showing_instead))
+                        .size(12)
+                        .color(p.muted)
                 )
                 .padding([9, 20]),
                 style::line(p),
@@ -80,7 +85,10 @@ impl App {
             .width(46)
             .padding(Padding { top: 3.0, ..Padding::ZERO });
 
-        let shown = format::shorten(&hit.name, 42);
+        // Se acorta por el medio para que se vea la extensión: quitando
+        // márgenes, extensión y hora, en 430 puntos caben 42 letras.
+        let room = ((self.list_width() - 122.0) / 7.3) as usize;
+        let shown = format::shorten(&hit.name, room.clamp(20, 42));
         let name = highlight(&shown, &self.results.query.name_needles(), false);
         let title = row![
             clip(rich_text(marked(p, name)).size(14).font(MEDIUM).wrapping(text::Wrapping::None)),
@@ -103,10 +111,7 @@ impl App {
                 .into()
         };
 
-        let content = row![
-            badge,
-            column![title, clip(detail)].spacing(5)
-        ];
+        let content = row![badge, column![title, clip(detail)].spacing(5)];
         button(content)
             .on_press(Message::Select(index))
             .width(Length::Fill)
@@ -130,7 +135,14 @@ impl App {
     fn empty_list(&self) -> Element<'_, Message> {
         let p = self.palette;
         let s = self.s();
-        let message: Element<'_, Message> = if self.config.folders.is_empty() {
+        let message: Element<'_, Message> = if let Some(problem) = &self.problem {
+            let say = if problem.is::<NewerIndex>() {
+                s.index_newer.to_owned()
+            } else {
+                format!("{} {problem:#}", s.index_error)
+            };
+            text(say).size(14).color(p.danger).into()
+        } else if self.config.folders.is_empty() {
             column![
                 text(s.no_folders).size(14),
                 style::primary(p, s.choose_folders).on_press(Message::Go(Screen::Settings)),
@@ -170,7 +182,8 @@ impl App {
             .into()
         };
         let help = mouse_area(key("F1", s.key_help)).on_press(Message::Go(Screen::Help));
-        let settings = mouse_area(key("Ctrl ,", s.key_settings)).on_press(Message::Go(Screen::Settings));
+        let settings =
+            mouse_area(key("Ctrl ,", s.key_settings)).on_press(Message::Go(Screen::Settings));
         let bar = row![
             container(self.activity()).width(Length::Fill).clip(true),
             key("↵", s.key_open),
@@ -194,12 +207,21 @@ impl App {
         if let Some((notice, _)) = self.notice {
             return small(notice.to_owned(), p.accent).into();
         }
+        if !self.shortcut_works {
+            return row![
+                small(format!("{}: {}", s.shortcut_off, self.config.shortcut), p.danger),
+                style::link(p, s.change).on_press(Message::Go(Screen::Settings))
+            ]
+            .spacing(10)
+            .align_y(Center)
+            .into();
+        }
         let status = &self.status;
         let counts = status.counts;
-        let number = |n| format::number(n, self.lang);
+        let count = |n, words| format::count(n, words, self.lang);
         if counts.pending_text > 0 {
             let current = status.current.as_deref().map(|c| format::shorten(c, 34));
-            let left = format!("{} {}", number(counts.pending_text), s.left);
+            let left = count(counts.pending_text, s.left);
             return small(
                 match current {
                     Some(name) => format!("{} {name}  ·  {left}", s.reading),
@@ -210,17 +232,15 @@ impl App {
             .into();
         }
         if status.scanning {
-            return small(
-                format!("{}  ·  {} {}", s.looking, number(counts.files), s.files),
-                p.muted,
-            )
-            .into();
+            return small(format!("{}  ·  {}", s.looking, count(counts.files, s.files)), p.muted)
+                .into();
         }
         if counts.pending_ocr > 0 && status.ocr_enabled && status.ocr.ready {
-            let label = if status.ocr_paused {
-                format!("{}  ·  {}", s.ocr_paused, number(counts.pending_ocr))
+            let label = if status.ocr_paused || status.ocr_waiting {
+                let why = if status.ocr_paused { s.ocr_paused } else { s.ocr_waiting };
+                format!("{why}  ·  {}", count(counts.pending_ocr, s.ocr_pending))
             } else {
-                format!("{} {}", number(counts.pending_ocr), s.ocr_pending)
+                count(counts.pending_ocr, s.ocr_pending)
             };
             let action = if status.ocr_paused { s.resume } else { s.pause };
             return row![
@@ -231,6 +251,6 @@ impl App {
             .align_y(Center)
             .into();
         }
-        small(format!("{} {}", number(counts.files), s.files), p.muted).into()
+        small(count(counts.files, s.files), p.muted).into()
     }
 }

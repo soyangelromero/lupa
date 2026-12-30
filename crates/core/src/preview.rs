@@ -9,6 +9,9 @@ use crate::text::{Segment, find_hits, split_at};
 /// Líneas de contexto a cada lado de una coincidencia.
 const CONTEXT: usize = 2;
 const MAX_PASSAGES: usize = 30;
+/// Entre todos los pasajes. Si las coincidencias van seguidas forman uno solo,
+/// y sin tope se dibujaría el documento entero.
+const MAX_LINES: usize = 300;
 /// Líneas que se enseñan si no hay nada que resaltar.
 const HEAD_LINES: usize = 150;
 const MAX_LINE: usize = 400;
@@ -46,6 +49,7 @@ pub fn load(store: &Store, id: i64, query: &Query) -> Result<Preview> {
 pub fn build(body: &str, query: &Query) -> Preview {
     let needles = query.needles();
     let mut preview = Preview::default();
+    let mut room = MAX_LINES;
 
     for (page, text) in body.split('\u{c}').enumerate() {
         preview.pages = page + 1;
@@ -65,10 +69,12 @@ pub fn build(body: &str, query: &Query) -> Preview {
             // Un pasaje que toca al anterior lo alarga en vez de repetirlo.
             let start = i.saturating_sub(CONTEXT).max(shown);
             let joins = shown > 0 && start == shown;
-            if !joins && preview.passages.len() == MAX_PASSAGES {
+            if room == 0 || (!joins && preview.passages.len() == MAX_PASSAGES) {
                 preview.partial = true;
                 continue;
             }
+            let end = end.min(start + room);
+            room -= end - start;
             let new = (start..end).map(|n| line(n + 1, lines[n], &hits[n]));
             match preview.passages.last_mut() {
                 Some(last) if joins => last.lines.extend(new),
@@ -144,6 +150,14 @@ mod tests {
         assert_eq!(p.passages.len(), 2);
         assert_eq!(numbers(&p.passages[0]), (3..=9).collect::<Vec<_>>());
         assert_eq!(numbers(&p.passages[1]), (23..=27).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn endless_matches_are_counted_but_not_all_shown() {
+        let p = build(&"un pago y otro pago\n".repeat(20_000), &Query::parse("pago"));
+        assert_eq!(p.matches, 40_000);
+        assert_eq!(p.passages.iter().map(|p| p.lines.len()).sum::<usize>(), MAX_LINES);
+        assert!(p.partial);
     }
 
     #[test]

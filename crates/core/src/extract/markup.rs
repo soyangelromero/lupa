@@ -25,12 +25,8 @@ pub const HTML: Rules = Rules {
     only: &[],
 };
 
-pub const OOXML: Rules = Rules {
-    breaks: &["p", "br", "cr", "tr"],
-    spaces: &["tab", "tc"],
-    skip: &[],
-    only: &["t"],
-};
+pub const OOXML: Rules =
+    Rules { breaks: &["p", "br", "cr", "tr"], spaces: &["tab", "tc"], skip: &[], only: &["t"] };
 
 pub const ODF: Rules = Rules {
     breaks: &["p", "h", "line-break", "table-row"],
@@ -65,7 +61,8 @@ pub fn strip(src: &str, rules: Rules) -> String {
             continue;
         }
         // Un `<` suelto, como en «a < b», es texto.
-        if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
+        if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+        {
             push_text(&mut out, "<", rules, inside);
             rest = &rest[1..];
             continue;
@@ -225,7 +222,9 @@ mod tests {
 
     #[test]
     fn malformed_input_does_not_panic() {
-        for src in ["<", "<a", "<p title=\"", "&", "&#xZZ;", "<script>", "<![CDATA[x", "a<ñ", "&ñandú;"] {
+        for src in
+            ["<", "<a", "<p title=\"", "&", "&#xZZ;", "<script>", "<![CDATA[x", "a<ñ", "&ñandú;"]
+        {
             strip(src, HTML);
             strip(src, OOXML);
         }

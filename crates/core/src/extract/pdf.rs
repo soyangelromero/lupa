@@ -23,7 +23,7 @@ pub const RENDER_COMMAND: &str = "__pdf-page";
 const MIN_LETTERS: usize = 16;
 
 /// Lado mayor de una página dibujada, en píxeles.
-const MAX_SIDE: f32 = 4000.0;
+const MAX_SIDE: f32 = 3600.0;
 
 /// Ejecutable que entiende los comandos ayudantes. `None` trabaja en este
 /// mismo proceso, que es lo que hacen las pruebas.
@@ -66,23 +66,20 @@ pub fn pages_without_text(text: &str) -> impl Iterator<Item = usize> {
         .map(|(i, _)| i)
 }
 
-/// Dibuja la página `page` (desde 0) con `width` píxeles de ancho.
-pub fn render(helper: &Helper, path: &Path, page: usize, width: u32) -> Result<DynamicImage> {
+/// Dibuja la página `page` (desde 0) a `dpi` puntos por pulgada.
+pub fn render(helper: &Helper, path: &Path, page: usize, dpi: u32) -> Result<DynamicImage> {
     match helper {
         Some(exe) => {
             let mut cmd = Command::new(exe);
-            cmd.arg(RENDER_COMMAND)
-                .arg(path)
-                .arg(page.to_string())
-                .arg(width.to_string());
+            cmd.arg(RENDER_COMMAND).arg(path).arg(page.to_string()).arg(dpi.to_string());
             let png = process::run(cmd, None, Duration::from_secs(45))?;
             Ok(image::load_from_memory(&png)?)
         }
-        None => render_here(path, page, width),
+        None => render_here(path, page, dpi),
     }
 }
 
-pub fn render_here(path: &Path, page: usize, width: u32) -> Result<DynamicImage> {
+pub fn render_here(path: &Path, page: usize, dpi: u32) -> Result<DynamicImage> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -93,7 +90,7 @@ pub fn render_here(path: &Path, page: usize, width: u32) -> Result<DynamicImage>
     if !(w > 0.0 && h > 0.0) {
         bail!("página sin tamaño");
     }
-    let scale = (width as f32 / w).min(MAX_SIDE / w.max(h));
+    let scale = (dpi as f32 / 72.).min(MAX_SIDE / w.max(h)).min((9_000_000. / (w * h)).sqrt());
     let pixmap = hayro::render(
         page,
         &RenderCache::new(),
@@ -148,7 +145,8 @@ pub(crate) mod tests {
             out.extend(format!("{offset:010} 00000 n \n").bytes());
         }
         out.extend(
-            format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF", objects.len() + 1).bytes(),
+            format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF", objects.len() + 1)
+                .bytes(),
         );
         out
     }
@@ -170,7 +168,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.pdf");
         std::fs::write(&path, sample(&["Hola"])).unwrap();
-        let img = render_here(&path, 0, 800).unwrap();
+        let img = render_here(&path, 0, 144).unwrap();
         assert_eq!((img.width(), img.height()), (800, 600));
         assert!(img.to_luma8().pixels().any(|p| p.0[0] < 100), "no se dibujó el texto");
         assert!(render_here(&path, 5, 800).is_err());
